@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from bot.commands.level_rewards import RewardListRefreshView
 from bot.services import level_rewards
 from bot.texts import t
 from bot.services.level_rewards import LevelRewardService, emoji_name
@@ -154,8 +155,9 @@ class RewardListTests(unittest.IsolatedAsyncioTestCase):
         service._rewards = {level: 1000 + level for level in range(60)}
         sent: list = []
 
-        async def send(*, embed=None, **kwargs):
-            sent.append(embed)
+        async def send(*, embeds=None, view=None, **kwargs):
+            sent.extend(embeds)
+            self.assertIsInstance(view, RewardListRefreshView)
 
         interaction = SimpleNamespace(
             client=SimpleNamespace(
@@ -165,7 +167,6 @@ class RewardListTests(unittest.IsolatedAsyncioTestCase):
             ),
             guild=SimpleNamespace(get_role=lambda role_id: None),
             response=SimpleNamespace(send_message=send),
-            followup=SimpleNamespace(send=send),
         )
         rewards = next(
             c for c in level_cmds.xp_group.commands if c.name == "rewards"
@@ -176,12 +177,11 @@ class RewardListTests(unittest.IsolatedAsyncioTestCase):
         ), patch("bot.commands.level_rewards.bot_of", lambda i: i.client):
             await command.callback(interaction)
         self.assertEqual(len(sent), 2)
-        for embed in sent:
-            self.assertEqual(len(embed.fields), 0)
-            self.assertLessEqual(len(embed), 6000)
-        self.assertIn("**59** \u30fb 1059", sent[1].description)
+        self.assertEqual(sum(len(embed.fields) for embed in sent), 0)
+        self.assertLessEqual(sum(len(embed) for embed in sent), 6000)
+        self.assertIn("**`59`** \u30fb 1059", sent[1].description)
         self.assertIsNone(sent[0].footer.text)
-        self.assertTrue(sent[0].description.startswith("**0**\u2007 \u30fb"))
+        self.assertTrue(sent[0].description.startswith("**`\u20070`** \u30fb"))
         self.assertEqual(sent[1].footer.text, t("level.rewards.list.footer"))
 
 

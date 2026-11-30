@@ -15,7 +15,7 @@ from ..texts import t
 from .checks import require_admin
 from .listing import chunked
 
-# Lines per embed; keeps each message well under Discord's size limits.
+# Lines per embed; all embeds share one message (6000 characters in total).
 REWARDS_PER_EMBED = 50
 # As wide as one digit, so padded level numbers line the separators up.
 FIGURE_SPACE = "\u2007"
@@ -23,6 +23,63 @@ FIGURE_SPACE = "\u2007"
 
 def _rewards(interaction: discord.Interaction) -> LevelRewardService:
     return bot_of(interaction).level_rewards
+
+
+def reward_list_embeds(
+    client: discord.Client,
+    guild: discord.Guild | None,
+    service: LevelRewardService,
+) -> list[discord.Embed]:
+    """The reward list, one line per level; empty when there are no rewards."""
+    rewards = service.rewards
+    if not rewards:
+        return []
+    lines = []
+    width = len(str(max(rewards)))
+    for lvl in sorted(rewards):
+        role_id = rewards[lvl]
+        role = guild.get_role(role_id) if guild else None
+        value = role.mention if role else str(role_id)
+        badge = service.badge(lvl, role)
+        if badge:
+            value = f"{badge} {value}"
+        pad = FIGURE_SPACE * (width - len(str(lvl)))
+        lines.append(f"**`{pad}{lvl}`** \u30fb {value}")
+    embeds = []
+    for chunk in chunked(lines, REWARDS_PER_EMBED):
+        embed = new_embed(client, description="\n".join(chunk))
+        set_transparent_image(embed, client)
+        embeds.append(embed)
+    embeds[0].title = t("level.rewards.list.title")
+    embeds[-1].set_footer(text=t("level.rewards.list.footer"))
+    return embeds
+
+
+class RewardListRefreshView(discord.ui.View):
+    """Persistent refresh button on posted reward lists (one shared custom id)."""
+
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        emoji=t("level.rewards.list.refresh_emoji"),
+        style=discord.ButtonStyle.secondary,
+        custom_id="level_rewards:refresh",
+    )
+    async def refresh(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        embeds = reward_list_embeds(
+            interaction.client, interaction.guild, _rewards(interaction)
+        )
+        if embeds:
+            await interaction.response.edit_message(
+                content=None, embeds=embeds, view=self
+            )
+        else:
+            await interaction.response.edit_message(
+                content=t("level.rewards.list.empty"), embeds=[], view=self
+            )
 
 
 def register_rewards_group(xp_group: app_commands.Group) -> None:
@@ -79,33 +136,15 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
     async def list_rewards(interaction: discord.Interaction) -> None:
         if not await require_admin(interaction):
             return
-        service = _rewards(interaction)
-        rewards = service.rewards
-        if not rewards:
+        embeds = reward_list_embeds(
+            interaction.client, interaction.guild, _rewards(interaction)
+        )
+        if not embeds:
             await interaction.response.send_message(t("level.rewards.list.empty"))
             return
-        guild = interaction.guild
-        lines = []
-        width = len(str(max(rewards)))
-        for lvl in sorted(rewards):
-            role_id = rewards[lvl]
-            role = guild.get_role(role_id) if guild else None
-            value = role.mention if role else str(role_id)
-            badge = service.badge(lvl, role)
-            if badge:
-                value = f"{badge} {value}"
-            pad = FIGURE_SPACE * (width - len(str(lvl)))
-            lines.append(f"**`{pad}{lvl}`** \u30fb {value}")
-        embeds = []
-        for chunk in chunked(lines, REWARDS_PER_EMBED):
-            embed = new_embed(interaction.client, description="\n".join(chunk))
-            set_transparent_image(embed, interaction.client)
-            embeds.append(embed)
-        embeds[0].title = t("level.rewards.list.title")
-        embeds[-1].set_footer(text=t("level.rewards.list.footer"))
-        await interaction.response.send_message(embed=embeds[0])
-        for embed in embeds[1:]:
-            await interaction.followup.send(embed=embed)
+        await interaction.response.send_message(
+            embeds=embeds, view=RewardListRefreshView()
+        )
 
     @rewards_group.command(
         name="resync", description=t("level.rewards.resync.description")

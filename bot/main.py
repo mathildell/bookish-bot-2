@@ -34,6 +34,7 @@ from .commands.level import (
     weekly_leaderboard_embed,
     xp_group,
 )
+from .commands.level_rewards import RewardListRefreshView
 from .commands.listing import parse_hex_colour
 from .commands.ping import ping_command
 from .commands.randomize import RandomizeRerollFallbackView, randomize_command
@@ -366,6 +367,8 @@ async def run() -> None:
     bot.add_view(IntroduceView())
     # Persistent refresh button on every intro embed (shares one custom id).
     bot.add_view(IntroRefreshView())
+    # Persistent refresh button on posted level reward lists.
+    bot.add_view(RewardListRefreshView())
     # Persistent "repair streak" button offered on log/view messages.
     bot.add_view(StreakRescueView(is_fallback=True))
     # Persistent ticket panel and ticket close/reopen buttons.
