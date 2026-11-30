@@ -1069,6 +1069,7 @@ async def run() -> None:
             )
 
     streak_today_catch_up_done = False
+    background_tasks: set[asyncio.Task] = set()
 
     @bot.event
     async def on_ready() -> None:
@@ -1082,7 +1083,12 @@ async def run() -> None:
         logger.info("Loaded %d level reward(s)", len(level_rewards.rewards))
         reward_guild = bot.get_guild(int(config.guild_id))
         if reward_guild is not None:
-            await level_rewards.sync_emojis(bot, reward_guild)
+            # Uploads can be rate limited; don't hold up the rest of startup.
+            reward_emoji_sync = asyncio.create_task(
+                level_rewards.sync_emojis(bot, reward_guild)
+            )
+            background_tasks.add(reward_emoji_sync)
+            reward_emoji_sync.add_done_callback(background_tasks.discard)
 
         await xp_boosts.reload()
         logger.info(

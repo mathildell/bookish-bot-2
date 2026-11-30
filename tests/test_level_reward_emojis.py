@@ -145,5 +145,45 @@ class LevelRewardEmojiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.badge(5, _role(1, unicode="⭐")), "⭐")
 
 
+class RewardListTests(unittest.IsolatedAsyncioTestCase):
+    async def test_long_list_respects_embed_limits(self) -> None:
+        from bot.commands import level as level_cmds
+
+        service = LevelRewardService(1)
+        service._rewards = {level: 1000 + level for level in range(33)}
+        sent: list = []
+
+        async def send(*, embed=None, **kwargs):
+            sent.append(embed)
+
+        interaction = SimpleNamespace(
+            client=SimpleNamespace(
+                level_rewards=service,
+                default_embed_color=None,
+                transparent_embed_image=None,
+            ),
+            guild=SimpleNamespace(get_role=lambda role_id: None),
+            response=SimpleNamespace(send_message=send),
+            followup=SimpleNamespace(send=send),
+        )
+        rewards = next(
+            c for c in level_cmds.xp_group.commands if c.name == "rewards"
+        )
+        command = next(c for c in rewards.commands if c.name == "list")
+        with patch(
+            "bot.commands.level_rewards.require_admin", new=_allow
+        ), patch("bot.commands.level_rewards.bot_of", lambda i: i.client):
+            await command.callback(interaction)
+        self.assertEqual(len(sent), 2)
+        for embed in sent:
+            self.assertEqual(len(embed.fields), 0)
+            self.assertLessEqual(len(embed), 6000)
+        self.assertIn("1032", sent[1].description)
+
+
+async def _allow(interaction) -> bool:
+    return True
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,10 @@ from ..services.embeds import new_embed, set_transparent_image
 from ..client import bot_of
 from ..texts import t
 from .checks import require_admin
+from .listing import chunked
+
+# Lines per embed; keeps each message well under Discord's size limits.
+REWARDS_PER_EMBED = 25
 
 
 def _rewards(interaction: discord.Interaction) -> LevelRewardService:
@@ -78,9 +82,8 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
         if not rewards:
             await interaction.response.send_message(t("level.rewards.list.empty"))
             return
-        embed = new_embed(interaction.client)
-        embed.title = t("level.rewards.list.title")
         guild = interaction.guild
+        lines = []
         for lvl in sorted(rewards):
             role_id = rewards[lvl]
             role = guild.get_role(role_id) if guild else None
@@ -88,13 +91,16 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
             badge = service.badge(lvl, role)
             if badge:
                 value = f"{badge} {value}"
-            embed.add_field(
-                name=f"{t('level.rewards.level_field')} {lvl}",
-                value=value,
-                inline=False,
-            )
-        set_transparent_image(embed, interaction.client)
-        await interaction.response.send_message(embed=embed)
+            lines.append(f"**{t('level.rewards.level_field')} {lvl}** \u00b7 {value}")
+        embeds = []
+        for chunk in chunked(lines, REWARDS_PER_EMBED):
+            embed = new_embed(interaction.client, description="\n".join(chunk))
+            set_transparent_image(embed, interaction.client)
+            embeds.append(embed)
+        embeds[0].title = t("level.rewards.list.title")
+        await interaction.response.send_message(embed=embeds[0])
+        for embed in embeds[1:]:
+            await interaction.followup.send(embed=embed)
 
     @rewards_group.command(
         name="resync", description=t("level.rewards.resync.description")
