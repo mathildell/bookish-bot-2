@@ -17,8 +17,6 @@ from .listing import chunked
 
 # Lines per embed; keeps each message well under Discord's size limits.
 REWARDS_PER_EMBED = 50
-# As wide as one digit, so padded level numbers line the roles up.
-FIGURE_SPACE = "\u2007"
 
 
 def _rewards(interaction: discord.Interaction) -> LevelRewardService:
@@ -86,7 +84,6 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
             return
         guild = interaction.guild
         lines = []
-        width = len(str(max(rewards)))
         for lvl in sorted(rewards):
             role_id = rewards[lvl]
             role = guild.get_role(role_id) if guild else None
@@ -94,8 +91,7 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
             badge = service.badge(lvl, role)
             if badge:
                 value = f"{badge} {value}"
-            pad = FIGURE_SPACE * (width - len(str(lvl)))
-            lines.append(f"{pad}**{lvl}** \u30fb {value}")
+            lines.append(f"**{lvl}** \u30fb {value}")
         embeds = []
         for chunk in chunked(lines, REWARDS_PER_EMBED):
             embed = new_embed(interaction.client, description="\n".join(chunk))

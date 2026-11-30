@@ -181,7 +181,6 @@ class RewardListTests(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(len(embed), 6000)
         self.assertIn("**59** \u30fb 1059", sent[1].description)
         self.assertIsNone(sent[0].footer.text)
-        self.assertTrue(sent[0].description.startswith("\u2007**0**"))
         self.assertEqual(sent[1].footer.text, t("level.rewards.list.footer"))
 
 
