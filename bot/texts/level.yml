@@ -83,6 +83,7 @@ level:
       description: "List every level and its reward role"
       title: "Level rewards"
       empty: "No level rewards configured."
+      footer: "Use `/xp level` to check your current XP"
     resync:
       description: "Reapply reward roles to match every member’s level"
       done: "Resynced reward roles for %{count} member(s)."

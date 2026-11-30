@@ -91,13 +91,14 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
             badge = service.badge(lvl, role)
             if badge:
                 value = f"{badge} {value}"
-            lines.append(f"**{lvl}** \u00b7 {value}")
+            lines.append(f"**{lvl}** \u30fb {value}")
         embeds = []
         for chunk in chunked(lines, REWARDS_PER_EMBED):
             embed = new_embed(interaction.client, description="\n".join(chunk))
             set_transparent_image(embed, interaction.client)
             embeds.append(embed)
         embeds[0].title = t("level.rewards.list.title")
+        embeds[-1].set_footer(text=t("level.rewards.list.footer"))
         await interaction.response.send_message(embed=embeds[0])
         for embed in embeds[1:]:
             await interaction.followup.send(embed=embed)

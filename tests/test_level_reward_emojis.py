@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from bot.services import level_rewards
+from bot.texts import t
 from bot.services.level_rewards import LevelRewardService, emoji_name
 
 
@@ -178,7 +179,9 @@ class RewardListTests(unittest.IsolatedAsyncioTestCase):
         for embed in sent:
             self.assertEqual(len(embed.fields), 0)
             self.assertLessEqual(len(embed), 6000)
-        self.assertIn("**59** \u00b7 1059", sent[1].description)
+        self.assertIn("**59** \u30fb 1059", sent[1].description)
+        self.assertIsNone(sent[0].footer.text)
+        self.assertEqual(sent[1].footer.text, t("level.rewards.list.footer"))
 
 
 async def _allow(interaction) -> bool:
