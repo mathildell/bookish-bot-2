@@ -40,10 +40,12 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
             return
         if level < 0:
             level = 0
-        await _rewards(interaction).set(level, role.id)
+        service = _rewards(interaction)
+        await service.set(level, role.id)
         await interaction.response.send_message(
             t("level.rewards.set.success", level=level, role=role.mention)
         )
+        await service.sync_emojis(interaction.client, interaction.guild)
 
     @rewards_group.command(
         name="remove", description=t("level.rewards.remove.description")
@@ -54,10 +56,12 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
     ) -> None:
         if not await require_admin(interaction):
             return
-        if await _rewards(interaction).remove(level):
+        service = _rewards(interaction)
+        if await service.remove(level):
             await interaction.response.send_message(
                 t("level.rewards.remove.success", level=level), ephemeral=True
             )
+            await service.sync_emojis(interaction.client, interaction.guild)
         else:
             await interaction.response.send_message(
                 t("level.rewards.remove.fail", level=level), ephemeral=True
@@ -69,7 +73,8 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
     async def list_rewards(interaction: discord.Interaction) -> None:
         if not await require_admin(interaction):
             return
-        rewards = _rewards(interaction).rewards
+        service = _rewards(interaction)
+        rewards = service.rewards
         if not rewards:
             await interaction.response.send_message(t("level.rewards.list.empty"))
             return
@@ -80,6 +85,9 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
             role_id = rewards[lvl]
             role = guild.get_role(role_id) if guild else None
             value = role.mention if role else str(role_id)
+            badge = service.badge(lvl, role)
+            if badge:
+                value = f"{badge} {value}"
             embed.add_field(
                 name=f"{t('level.rewards.level_field')} {lvl}",
                 value=value,

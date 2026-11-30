@@ -101,7 +101,11 @@ from .services.coupons import CouponService
 from .services.embeds import new_embed, set_transparent_image
 from .services.intro import IntroService
 from .services.level import WeeklyLeaderboardService, utcnow
-from .services.level_rewards import LevelRewardService, sync_member_roles
+from .services.level_rewards import (
+    LevelRewardService,
+    icon_key,
+    sync_member_roles,
+)
 from .services.member_profiles import MemberProfileService
 from .services.members import resolve_members
 from .services.reference import post_reference
@@ -442,6 +446,19 @@ async def run() -> None:
             return
         if await booster_roles.delete_by_role(role.id):
             logger.info("Unlinked deleted booster role %s", role.id)
+        if role.id in level_rewards.role_ids:
+            await level_rewards.sync_emojis(bot, role.guild)
+
+    @bot.event
+    async def on_guild_role_update(
+        before: discord.Role, after: discord.Role
+    ) -> None:
+        if after.guild.id != int(config.guild_id):
+            return
+        if after.id in level_rewards.role_ids and icon_key(before) != icon_key(
+            after
+        ):
+            await level_rewards.sync_emojis(bot, after.guild)
 
     # Repost a fixed reference message and pin it in every new forum thread.
     @bot.event
@@ -1063,6 +1080,9 @@ async def run() -> None:
 
         await level_rewards.reload()
         logger.info("Loaded %d level reward(s)", len(level_rewards.rewards))
+        reward_guild = bot.get_guild(int(config.guild_id))
+        if reward_guild is not None:
+            await level_rewards.sync_emojis(bot, reward_guild)
 
         await xp_boosts.reload()
         logger.info(

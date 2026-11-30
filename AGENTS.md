@@ -17,11 +17,9 @@ Implemented features:
   Monday-to-Sunday week. A top-10 weekly leaderboard is posted on Sundays at
   the configurable hour, and the weekly totals roll over for the next week. Admins
   can grant additive role- and channel/thread-based message XP boosts via
-  `/xp boosts set|remove`. Temporary: `/xp draft set|remove|list|publish`
-  builds a new reward list in `level_reward_drafts`, posts it publicly (one
-  embed per role, with its icon) and finally replaces the live rewards,
-  removing dropped reward roles. Delete the draft modules, texts
-  (`level.draft`), model, tests and README entries once the switch is done.
+  `/xp boosts set|remove`. Each reward role's icon is mirrored as an
+  application emoji (uploaded, replaced or deleted as rewards and role icons
+  change, and reconciled on startup) and shown in `/xp rewards list`.
 - **Book reviews** — every 30 minutes, read each member's Goodreads profile
   "recent updates" (spaced out between members) and post new reviews to the
   configured channel (each entry at most once per 24h). New reviews are enriched
@@ -182,7 +180,7 @@ bot/
   db.py                    async engine/session helpers
     models.py                SQLAlchemy models (BoosterReact, BoosterRole, UserXP,
                            WeeklyXP, WeeklySetting, LevelReward,
-                           LevelRewardDraft, XpBoost, ReviewFeed,
+                           XpBoost, ReviewFeed,
                            ReviewEntry, ReviewSetting, IntroQuestion,
                            IntroSetting, IntroPost, TicketSetting, Ticket,
                            BookRelease, ReleaseSetting, ReleaseEditDraft,
@@ -199,7 +197,6 @@ bot/
     level.py               /xp root group + level/leaderboard/weekly/add/remove/freeze/unfreeze
     level_rewards.py       /xp rewards ...
     level_boosts.py        /xp boosts ...
-    level_reward_drafts.py /xp draft ... (temporary reward-list preview + publish)
     reviews.py             /reviews root group + feed add/remove/list, channel, repost
     releases.py            /releases group + add/update/search/list/remove, channel, role, force
     intro.py               /intro group + sticky button/modal + question manager
@@ -235,9 +232,8 @@ bot/
     theme_submissions.py   theme participants (admin reactions), XP payout + winner draw
     roulette.py            roulette animation shared by /randomize and the theme draw
     level.py               XP curve + per-user XP storage + weekly tracking
-    level_rewards.py       level -> reward role links + role sync
+    level_rewards.py       level -> reward role links + role sync + icon emojis
     xp_boosts.py           XP boost storage/lookup
-    level_reward_drafts.py draft reward storage + publish (temporary)
     member_profiles.py     member bios used as chat context
     members.py             guild member resolution
     reference.py           pinned reference message for new forum threads
