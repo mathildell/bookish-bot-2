@@ -95,7 +95,7 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
             if badge:
                 value = f"{badge} {value}"
             pad = FIGURE_SPACE * (width - len(str(lvl)))
-            lines.append(f"**`{lvl}{pad}`** \u30fb {value}")
+            lines.append(f"**`{pad}{lvl}`** \u30fb {value}")
         embeds = []
         for chunk in chunked(lines, REWARDS_PER_EMBED):
             embed = new_embed(interaction.client, description="\n".join(chunk))
