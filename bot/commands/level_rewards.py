@@ -16,7 +16,7 @@ from .checks import require_admin
 from .listing import chunked
 
 # Lines per embed; keeps each message well under Discord's size limits.
-REWARDS_PER_EMBED = 25
+REWARDS_PER_EMBED = 50
 
 
 def _rewards(interaction: discord.Interaction) -> LevelRewardService:
@@ -91,7 +91,7 @@ def register_rewards_group(xp_group: app_commands.Group) -> None:
             badge = service.badge(lvl, role)
             if badge:
                 value = f"{badge} {value}"
-            lines.append(f"**{t('level.rewards.level_field')} {lvl}** \u00b7 {value}")
+            lines.append(f"**{lvl}** \u00b7 {value}")
         embeds = []
         for chunk in chunked(lines, REWARDS_PER_EMBED):
             embed = new_embed(interaction.client, description="\n".join(chunk))

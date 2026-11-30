@@ -69,7 +69,6 @@ level:
   rewards:
     group_description: "Manage level reward roles"
     reason: "Level reward update"
-    level_field: "Level"
     set:
       description: "Set the reward role for a level"
       param_level: "Level threshold"

@@ -150,7 +150,7 @@ class RewardListTests(unittest.IsolatedAsyncioTestCase):
         from bot.commands import level as level_cmds
 
         service = LevelRewardService(1)
-        service._rewards = {level: 1000 + level for level in range(33)}
+        service._rewards = {level: 1000 + level for level in range(60)}
         sent: list = []
 
         async def send(*, embed=None, **kwargs):
@@ -178,7 +178,7 @@ class RewardListTests(unittest.IsolatedAsyncioTestCase):
         for embed in sent:
             self.assertEqual(len(embed.fields), 0)
             self.assertLessEqual(len(embed), 6000)
-        self.assertIn("1032", sent[1].description)
+        self.assertIn("**59** \u00b7 1059", sent[1].description)
 
 
 async def _allow(interaction) -> bool:
