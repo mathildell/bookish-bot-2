@@ -6,7 +6,9 @@ chatbot:
     status_field: "AI replies"
     status_on: "On"
     status_off: "Off. Members get a short notice and the model is never contacted."
-    model_field: "Model"
+    model_field: "Chat model"
+    utility_field: "Utility model"
+    utility_default: "follows the chat model"
     model_value: "`%{model}` (%{source})\n%{reach}"
     model_set: "set by an admin"
     model_default: "default from the config"
@@ -29,12 +31,16 @@ chatbot:
     "off": "AI is off. Members get a short notice instead of a reply."
   model:
     group_description: "Model settings"
+    kind_chat: "Chat (replies as the persona)"
+    kind_utility: "Utility (no persona, e.g. reminders)"
     set:
-      description: "Set the chat model"
+      description: "Set the chat or utility model"
       param_model: "Model to use"
+      param_kind: "Which model to set (default: chat)"
       missing: "Model is required."
       invalid: "That model is not available."
-      success: "Chat model set to `%{model}`"
+      success_chat: "Chat model set to `%{model}`"
+      success_utility: "Utility model set to `%{model}`"
   prompt:
     group_description: "Prompt settings"
     list:

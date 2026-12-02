@@ -709,6 +709,8 @@ class BotSetting(Base):
     )
     # Local AI chat model (overrides config)
     chat_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Model for utility requests without a persona, e.g. reminders (NULL follows chat_model)
+    utility_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # Local AI prompt overrides (overrides built-in chat.* texts)
     chat_persona: Mapped[str | None] = mapped_column(Text, nullable=True)
     chat_prompt_name: Mapped[str | None] = mapped_column(Text, nullable=True)

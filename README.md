@@ -752,14 +752,14 @@ mention gets a prompt to actually say something.
 ```
 /chatbot settings
 /chatbot toggle state:
-/chatbot model set model:
+/chatbot model set model: kind:
 /chatbot prompt list
 /chatbot prompt set type: content:
 /chatbot userinfo set user: content:
 /chatbot userinfo list
 ```
 **Permissions:** 🔒 Admin
-Configure the chatbot: turn its AI replies on or off with `toggle on|off` (while off, members get "AI is turned off, try again later!" without Ollama being contacted), pick the model, set persona/name/biography instructions, and manage member bios used for chat context. `settings` shows whether AI is on, the model in use (and whether the model server is reachable), the chat limits, which prompts are customised and how many bios exist; `prompt list` shows the current persona and prompt overrides.
+Configure the chatbot: turn its AI replies on or off with `toggle on|off` (while off, members get "AI is turned off, try again later!" without Ollama being contacted), pick the chat model (used for replies, with the persona) and the utility model (no persona, used for e.g. reminders; follows the chat model until set) with `model set kind:chat|utility`, set persona/name/biography instructions, and manage member bios used for chat context. `settings` shows whether AI is on, both models in use (and whether the model server is reachable), the chat limits, which prompts are customised and how many bios exist; `prompt list` shows the current persona and prompt overrides.
 
 ***
 

@@ -39,6 +39,9 @@ userinfo_group = app_commands.Group(
     parent=chatbot_group,
 )
 
+MODEL_KIND_CHAT = "chat"
+MODEL_KIND_UTILITY = "utility"
+
 PROMPT_TYPE_PERSONA = "persona"
 PROMPT_TYPE_NAME = "name"
 PROMPT_TYPE_INFO = "info"
@@ -107,25 +110,44 @@ async def chatbot_settings(interaction: discord.Interaction) -> None:
             if settings.chat_model
             else "chatbot.settings.model_default"
         )
+        installed_models: list[str] | None = None
         if not settings.chat_enabled:
-            reach = "chatbot.settings.reach_skipped"
+            reach_chat = reach_utility = "chatbot.settings.reach_skipped"
         else:
             try:
-                installed = chat.model in await chat.list_models()
-                reach = (
-                    "chatbot.settings.reach_ok"
-                    if installed
-                    else "chatbot.settings.reach_missing"
-                )
+                installed_models = await chat.list_models()
             except Exception:
-                reach = "chatbot.settings.reach_down"
+                installed_models = None
+            reach_chat, reach_utility = (
+                "chatbot.settings.reach_down"
+                if installed_models is None
+                else "chatbot.settings.reach_ok"
+                if name in installed_models
+                else "chatbot.settings.reach_missing"
+                for name in (chat.model, chat.utility_model)
+            )
+        utility_source = (
+            "chatbot.settings.model_set"
+            if getattr(settings, "utility_model", None)
+            else "chatbot.settings.utility_default"
+        )
         embed.add_field(
             name=t("chatbot.settings.model_field"),
             value=t(
                 "chatbot.settings.model_value",
                 model=chat.model,
                 source=t(source),
-                reach=t(reach),
+                reach=t(reach_chat),
+            ),
+            inline=False,
+        )
+        embed.add_field(
+            name=t("chatbot.settings.utility_field"),
+            value=t(
+                "chatbot.settings.model_value",
+                model=chat.utility_model,
+                source=t(utility_source),
+                reach=t(reach_utility),
             ),
             inline=False,
         )
@@ -173,9 +195,22 @@ async def chatbot_toggle(
 
 
 @model_group.command(name="set", description=t("chatbot.model.set.description"))
-@app_commands.describe(model=t("chatbot.model.set.param_model"))
+@app_commands.choices(
+    kind=[
+        app_commands.Choice(name=t("chatbot.model.kind_chat"), value=MODEL_KIND_CHAT),
+        app_commands.Choice(name=t("chatbot.model.kind_utility"), value=MODEL_KIND_UTILITY),
+    ]
+)
+@app_commands.describe(
+    model=t("chatbot.model.set.param_model"),
+    kind=t("chatbot.model.set.param_kind"),
+)
 @app_commands.autocomplete(model=model_autocomplete)
-async def model_set(interaction: discord.Interaction, model: str) -> None:
+async def model_set(
+    interaction: discord.Interaction,
+    model: str,
+    kind: str = MODEL_KIND_CHAT,
+) -> None:
     if not await require_admin(interaction):
         return
     model = (model or "").strip()
@@ -191,19 +226,15 @@ async def model_set(interaction: discord.Interaction, model: str) -> None:
                 return
         except Exception:
             pass
-    await bot_of(interaction).bot_settings.set_chat_model(model)
-    if chat is not None:
-        try:
-            settings = getattr(interaction.client, "bot_settings", None)
-            chat.configure(
-                model,
-                getattr(settings, "chat_persona", None) if settings else None,
-                getattr(settings, "chat_prompt_name", None) if settings else None,
-                getattr(settings, "chat_prompt_info", None) if settings else None,
-            )
-        except Exception:
-            pass
-    await interaction.response.send_message(t("chatbot.model.set.success", model=model), ephemeral=True)
+    settings = bot_of(interaction).bot_settings
+    if kind == MODEL_KIND_UTILITY:
+        await settings.set_utility_model(model)
+    else:
+        await settings.set_chat_model(model)
+    configure_chat(interaction.client)
+    await interaction.response.send_message(
+        t(f"chatbot.model.set.success_{kind}", model=model), ephemeral=True
+    )
 
 
 @prompt_group.command(name="list", description=t("chatbot.prompt.list.description"))
@@ -247,47 +278,19 @@ async def prompt_set(interaction: discord.Interaction, type: str, content: str) 
         await interaction.response.send_message(t("chatbot.prompt.set.missing"), ephemeral=True)
         return
     settings = bot_of(interaction).bot_settings
-    chat = getattr(interaction.client, "chat", None)
     if type == PROMPT_TYPE_PERSONA:
         await settings.set_chat_persona(content)
-        if chat is not None:
-            try:
-                chat.configure(
-                    getattr(settings, "chat_model", None),
-                    content,
-                    getattr(settings, "chat_prompt_name", None),
-                    getattr(settings, "chat_prompt_info", None),
-                )
-            except Exception:
-                pass
+        configure_chat(interaction.client)
         await interaction.response.send_message(t("chatbot.prompt.set.success_persona"), ephemeral=True)
         return
     if type == PROMPT_TYPE_NAME:
         await settings.set_chat_prompt_name(content)
-        if chat is not None:
-            try:
-                chat.configure(
-                    getattr(settings, "chat_model", None),
-                    getattr(settings, "chat_persona", None),
-                    content,
-                    getattr(settings, "chat_prompt_info", None),
-                )
-            except Exception:
-                pass
+        configure_chat(interaction.client)
         await interaction.response.send_message(t("chatbot.prompt.set.success_name"), ephemeral=True)
         return
     if type == PROMPT_TYPE_INFO:
         await settings.set_chat_prompt_info(content)
-        if chat is not None:
-            try:
-                chat.configure(
-                    getattr(settings, "chat_model", None),
-                    getattr(settings, "chat_persona", None),
-                    getattr(settings, "chat_prompt_name", None),
-                    content,
-                )
-            except Exception:
-                pass
+        configure_chat(interaction.client)
         await interaction.response.send_message(t("chatbot.prompt.set.success_info"), ephemeral=True)
         return
     await interaction.response.send_message(t("chatbot.prompt.set.invalid_type"), ephemeral=True)

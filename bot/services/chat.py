@@ -80,6 +80,7 @@ def configure_chat(client) -> None:
         getattr(settings, "chat_persona", None),
         getattr(settings, "chat_prompt_name", None),
         getattr(settings, "chat_prompt_info", None),
+        getattr(settings, "utility_model", None),
     )
 
 
@@ -89,6 +90,7 @@ class ChatService:
         self.base_url = (cfg.get("base_url") or "http://127.0.0.1:11434/v1").rstrip("/")
         self._default_model = cfg.get("model") or "qwen2.5:3b"
         self.model = self._default_model
+        self.utility_model = self._default_model
         self.timeout_seconds = int(cfg.get("timeout_seconds") or 60)
         self.cooldown_seconds = int(cfg.get("cooldown_seconds") or 10)
         self.max_tokens = int(cfg.get("max_tokens") or 200)
@@ -115,9 +117,15 @@ class ChatService:
         persona: str | None = None,
         prompt_name: str | None = None,
         prompt_info: str | None = None,
+        utility_model: str | None = None,
     ) -> None:
         self.model = (
             str(model).strip() if model and str(model).strip() else self._default_model
+        )
+        self.utility_model = (
+            str(utility_model).strip()
+            if utility_model and str(utility_model).strip()
+            else self.model
         )
         self._persona_override = _clean_override(persona)
         self._prompt_name_override = _clean_override(prompt_name)
@@ -287,7 +295,7 @@ class ChatService:
         url = f"{self.base_url}/chat/completions"
         logger.info(
             "LLM request (model=%s, messages=%d):\n%s",
-            self.model,
+            payload["model"],
             len(payload["messages"]),
             curl_command(url, payload),
         )
@@ -352,7 +360,7 @@ class ChatService:
         reply trimming; the raw text is returned for the caller to parse.
         """
         payload = {
-            "model": self.model,
+            "model": self.utility_model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user_message},

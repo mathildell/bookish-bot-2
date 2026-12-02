@@ -27,6 +27,7 @@ class BotSettingsService:
         self._admin_test_channel_id: int | None = None
         self._coupon_fallback_image: str | None = None
         self._chat_model: str | None = None
+        self._utility_model: str | None = None
         self._chat_persona: str | None = None
         self._chat_prompt_name: str | None = None
         self._chat_prompt_info: str | None = None
@@ -68,6 +69,10 @@ class BotSettingsService:
     @property
     def chat_model(self) -> str | None:
         return self._chat_model
+
+    @property
+    def utility_model(self) -> str | None:
+        return self._utility_model
 
     @property
     def chat_persona(self) -> str | None:
@@ -114,6 +119,7 @@ class BotSettingsService:
             row.coupon_fallback_image if row else None
         )
         self._chat_model = row.chat_model if row else None
+        self._utility_model = row.utility_model if row else None
         self._chat_persona = row.chat_persona if row else None
         self._chat_prompt_name = row.chat_prompt_name if row else None
         self._chat_prompt_info = row.chat_prompt_info if row else None
@@ -157,6 +163,10 @@ class BotSettingsService:
     async def set_chat_model(self, model: str | None) -> None:
         await self._update(chat_model=model)
         self._chat_model = model
+
+    async def set_utility_model(self, model: str | None) -> None:
+        await self._update(utility_model=model)
+        self._utility_model = model
 
     async def set_chat_persona(self, prompt: str | None) -> None:
         await self._update(chat_persona=prompt)
