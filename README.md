@@ -658,10 +658,12 @@ the admins' updates channel, where admins approve or refuse them.
 **Permissions:** 🔒 Admin
 
 A theme is drawn at random from an admin-maintained deck and posted every two
-weeks in the configured channel on a fixed weekday at the daily reset (the XP payout happens at the reset and the card follows ten minutes later). The post pings
-an optional role. The card's prompt (and optional description) is rendered in
-white onto the shared image template with the theme period, which runs from the
-day after posting through the following 13 days, and the image is attached
+weeks in the configured channel. The scheduled weekday is the theme's start day:
+the bot announces the new theme when that day begins at the daily reset (the XP
+payout happens at the reset and the card follows ten minutes later). The post
+pings an optional role. The card's prompt (and optional description) is rendered
+in white onto the shared image template with the theme period, which runs from
+the start day through the following 13 days, and the image is attached
 directly to the message. Once a card has been posted it
 is retired until every card in the deck has been sent, at which point the deck
 resets and cards can be posted again. If the bot is offline when a scheduled run

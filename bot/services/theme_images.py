@@ -39,9 +39,8 @@ def format_theme_date(day: date) -> str:
     """Render a theme date the way it appears on the card."""
     return f"{day.strftime('%b')} {day.day}, {day.year}"
 
-def theme_period(posted_on: date) -> tuple[str, str]:
-    """The inclusive period a theme covers: the next 14 days after posting."""
-    start = posted_on + timedelta(days=1)
+def theme_period(start: date) -> tuple[str, str]:
+    """The inclusive period a theme covers: 14 days from its start date."""
     end = start + timedelta(days=13)
     return format_theme_date(start), format_theme_date(end)
 

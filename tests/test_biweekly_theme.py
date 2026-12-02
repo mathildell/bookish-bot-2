@@ -194,10 +194,10 @@ class IsPostDueTests(unittest.TestCase):
 
 
 class ThemePeriodTests(unittest.TestCase):
-    def test_period_starts_the_day_after_posting(self) -> None:
+    def test_period_starts_on_the_start_date(self) -> None:
         start, end = theme_images.theme_period(date(2026, 10, 19))
-        self.assertEqual(start, "Oct 20, 2026")
-        self.assertEqual(end, "Nov 2, 2026")
+        self.assertEqual(start, "Oct 19, 2026")
+        self.assertEqual(end, "Nov 1, 2026")
         start_date = datetime.strptime(start, "%b %d, %Y").date()
         end_date = datetime.strptime(end, "%b %d, %Y").date()
         self.assertEqual((end_date - start_date).days, 13)

@@ -17,9 +17,9 @@ biweekly_theme:
   schedule:
     group_description: "When the bi-weekly theme is posted"
     set:
-      description: "Set the day of the week the theme is posted on (at the daily reset)"
-      param_day: "Day of the week (the reset day it ends on)"
-      success: "Themes will be posted every other %{weekday} at the daily reset (%{time})."
+      description: "Set the weekday a theme starts on (announced at the daily reset)"
+      param_day: "Weekday the theme starts on"
+      success: "Themes will start every other %{weekday}, announced at the daily reset (%{time})."
   toggle:
     description: "Pause or resume the bi-weekly theme"
     success_active: "Bi-weekly themes are active again."
@@ -52,7 +52,7 @@ biweekly_theme:
     role_field: "Role"
     schedule_field: "Schedule"
     schedule_unset: "Not set"
-    schedule_value: "Every second %{weekday} at the daily reset (%{time})"
+    schedule_value: "Starts every second %{weekday}, announced at the daily reset (%{time})"
     state_field: "Status"
     state_active: "Active"
     state_paused: "Paused"
