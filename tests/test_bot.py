@@ -595,34 +595,32 @@ class LevelLeaderboardEmbedTests(unittest.TestCase):
 
 
 class WeeklyLeaderboardDueTests(unittest.TestCase):
+    # The daily reset is 06:00 UTC, so a week's first reset day is Monday
+    # from 06:00 UTC to Tuesday 06:00 UTC.
     def _due(self, moment: datetime.datetime, last=None) -> bool:
-        return level_service.is_weekly_post_due(
-            moment,
-            post_hour=12,
-            last_posted_on=last,
-        )
+        return level_service.is_weekly_post_due(moment, last_posted_on=last)
 
-    def test_due_on_sunday_at_or_after_the_hour(self) -> None:
-        self.assertTrue(self._due(datetime.datetime(2026, 10, 18, 12)))
-        self.assertTrue(self._due(datetime.datetime(2026, 10, 18, 17)))
+    def test_due_from_the_weekly_reset(self) -> None:
+        self.assertTrue(self._due(datetime.datetime(2026, 10, 19, 6)))
+        self.assertTrue(self._due(datetime.datetime(2026, 10, 20, 5, 59)))
 
-    def test_not_due_before_the_hour_or_on_other_days(self) -> None:
-        self.assertFalse(self._due(datetime.datetime(2026, 10, 18, 11)))
-        self.assertFalse(self._due(datetime.datetime(2026, 10, 19, 12)))
+    def test_not_due_before_the_reset_or_on_other_days(self) -> None:
+        self.assertFalse(self._due(datetime.datetime(2026, 10, 19, 5, 59)))
+        self.assertFalse(self._due(datetime.datetime(2026, 10, 20, 6)))
 
     def test_already_posted_today_is_not_due(self) -> None:
         self.assertFalse(
             self._due(
-                datetime.datetime(2026, 10, 18, 13),
-                last=datetime.date(2026, 10, 18),
+                datetime.datetime(2026, 10, 19, 7),
+                last=datetime.date(2026, 10, 19),
             )
         )
 
     def test_previous_week_post_does_not_block_this_week(self) -> None:
         self.assertTrue(
             self._due(
-                datetime.datetime(2026, 10, 25, 12),
-                last=datetime.date(2026, 10, 18),
+                datetime.datetime(2026, 10, 26, 6),
+                last=datetime.date(2026, 10, 19),
             )
         )
 
@@ -3107,7 +3105,7 @@ class ParseHourTests(unittest.TestCase):
         self.assertEqual(settings_cmds.parse_hour("13"), 13)
 
     def test_accepts_the_bounds(self) -> None:
-        self.assertEqual(settings_cmds.parse_hour("1"), settings_cmds.MIN_HOUR)
+        self.assertEqual(settings_cmds.parse_hour("0"), settings_cmds.MIN_HOUR)
         self.assertEqual(settings_cmds.parse_hour("23"), settings_cmds.MAX_HOUR)
 
     def test_rejects_non_numbers(self) -> None:
@@ -3116,7 +3114,7 @@ class ParseHourTests(unittest.TestCase):
                 settings_cmds.parse_hour(value)
 
     def test_rejects_out_of_range(self) -> None:
-        for value in ("0", "24", "-1"):
+        for value in ("24", "-1"):
             with self.assertRaises(ValueError):
                 settings_cmds.parse_hour(value)
 
@@ -3257,7 +3255,6 @@ class AddMissingColumnsTests(unittest.TestCase):
 class SettingsDisplayTests(unittest.TestCase):
     class _Releases:
         purge_days = 30
-        post_hour = 13
 
     class _Streaks:
         log_retention_days = 90
@@ -3265,11 +3262,9 @@ class SettingsDisplayTests(unittest.TestCase):
     class _Reviews:
         repost_cooldown_days = 1
 
-    class _Weekly:
-        post_hour = 12
-
     class _BotSettings:
         updates_channel_id = 42
+        daily_reset_hour = 6
         transparent_embed_image = "https://example.com/bg.png"
         default_embed_color = "#97a97c"
         reference_forum_channel_id = 77
@@ -3285,7 +3280,6 @@ class SettingsDisplayTests(unittest.TestCase):
             self.releases = SettingsDisplayTests._Releases()
             self.streaks = SettingsDisplayTests._Streaks()
             self.reviews = SettingsDisplayTests._Reviews()
-            self.weekly = SettingsDisplayTests._Weekly()
             self.bot_settings = SettingsDisplayTests._BotSettings()
 
     class _Interaction:
@@ -3297,12 +3291,12 @@ class SettingsDisplayTests(unittest.TestCase):
         for key in settings_cmds.SETTING_KEYS:
             self.assertTrue(settings_cmds.current_display(interaction, key))
 
-    def test_hour_is_marked_utc(self) -> None:
+    def test_reset_hour_names_its_timezone(self) -> None:
         interaction = self._Interaction()
         rendered = settings_cmds.current_display(
-            interaction, settings_cmds.RELEASES_POST_HOUR
+            interaction, settings_cmds.DAILY_RESET_HOUR
         )
-        self.assertIn("UTC", rendered)
+        self.assertEqual(rendered, "06:00 UTC")
 
     def test_description_lists_each_setting(self) -> None:
         interaction = self._Interaction()

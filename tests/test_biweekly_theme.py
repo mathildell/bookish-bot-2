@@ -114,18 +114,11 @@ class ValidateScheduleTests(unittest.TestCase):
         with self.assertRaises(theme_service.InvalidWeekday):
             theme_service.validate_weekday(7)
 
-    def test_hour_range(self) -> None:
-        self.assertEqual(theme_service.validate_hour(0), 0)
-        self.assertEqual(theme_service.validate_hour(23), 23)
-        with self.assertRaises(theme_service.InvalidHour):
-            theme_service.validate_hour(24)
-
 
 class IsPostDueTests(unittest.TestCase):
     def _due(self, now: datetime, **overrides) -> bool:
         settings = dict(
             weekday=0,
-            hour=12,
             enabled=True,
             last_posted_on=None,
             last_attempted_on=None,
@@ -133,27 +126,26 @@ class IsPostDueTests(unittest.TestCase):
         settings.update(overrides)
         return theme_service.is_post_due(now, **settings)
 
-    def test_matching_weekday_and_hour(self) -> None:
+    def test_matching_weekday_at_the_reset_hour(self) -> None:
         # 2026-10-19 is a Monday.
-        self.assertTrue(self._due(utc(2026, 10, 19, 12)))
+        self.assertTrue(self._due(utc(2026, 10, 19, 6)))
 
     def test_other_weekday_is_not_due(self) -> None:
-        self.assertFalse(self._due(utc(2026, 10, 20, 12)))
+        self.assertFalse(self._due(utc(2026, 10, 20, 6)))
 
-    def test_other_hour_is_not_due(self) -> None:
-        self.assertFalse(self._due(utc(2026, 10, 19, 13)))
+    def test_after_the_reset_hour_is_not_due(self) -> None:
+        self.assertFalse(self._due(utc(2026, 10, 19, 7)))
 
     def test_paused_is_not_due(self) -> None:
-        self.assertFalse(self._due(utc(2026, 10, 19, 12), enabled=False))
+        self.assertFalse(self._due(utc(2026, 10, 19, 6), enabled=False))
 
     def test_unset_schedule_is_not_due(self) -> None:
-        self.assertFalse(self._due(utc(2026, 10, 19, 12), weekday=None))
-        self.assertFalse(self._due(utc(2026, 10, 19, 12), hour=None))
+        self.assertFalse(self._due(utc(2026, 10, 19, 6), weekday=None))
 
     def test_already_posted_today_is_not_due(self) -> None:
         self.assertFalse(
             self._due(
-                utc(2026, 10, 19, 12),
+                utc(2026, 10, 19, 6),
                 last_posted_on=date(2026, 10, 19),
                 last_attempted_on=date(2026, 10, 19),
             )
@@ -162,7 +154,7 @@ class IsPostDueTests(unittest.TestCase):
     def test_posted_less_than_two_weeks_ago_is_not_due(self) -> None:
         self.assertFalse(
             self._due(
-                utc(2026, 10, 19, 12),
+                utc(2026, 10, 19, 6),
                 last_posted_on=date(2026, 10, 6),
             )
         )
@@ -170,7 +162,7 @@ class IsPostDueTests(unittest.TestCase):
     def test_posted_two_weeks_ago_is_due(self) -> None:
         self.assertTrue(
             self._due(
-                utc(2026, 10, 19, 12),
+                utc(2026, 10, 19, 6),
                 last_posted_on=date(2026, 10, 5),
             )
         )
@@ -178,7 +170,7 @@ class IsPostDueTests(unittest.TestCase):
     def test_failed_attempt_today_is_not_due(self) -> None:
         self.assertFalse(
             self._due(
-                utc(2026, 10, 19, 12),
+                utc(2026, 10, 19, 6),
                 last_posted_on=date(2026, 10, 5),
                 last_attempted_on=date(2026, 10, 19),
             )
@@ -187,14 +179,14 @@ class IsPostDueTests(unittest.TestCase):
     def test_failed_attempt_anchors_the_next_run(self) -> None:
         self.assertFalse(
             self._due(
-                utc(2026, 10, 26, 12),
+                utc(2026, 10, 26, 6),
                 last_posted_on=date(2026, 10, 5),
                 last_attempted_on=date(2026, 10, 19),
             )
         )
         self.assertTrue(
             self._due(
-                utc(2026, 11, 2, 12),
+                utc(2026, 11, 2, 6),
                 last_posted_on=date(2026, 10, 5),
                 last_attempted_on=date(2026, 10, 19),
             )

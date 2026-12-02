@@ -27,9 +27,9 @@ from ..services.releases import (
     build_confirm_embed,
     disambiguate_embed_urls,
     format_plain_date,
-    today_utc,
 )
 from ..services.members import resolve_members
+from ..services.reset import clock
 from ..client import bot_of
 from ..texts import t
 from .checks import require_admin
@@ -251,7 +251,7 @@ class ReleaseListView(Paginator):
         self.page_label.custom_id = RELEASE_PAGE_CUSTOM_ID
         self.add_item(
             _MonthSelect(
-                _month_options(today_utc()), custom_id=RELEASE_MONTH_CUSTOM_ID
+                _month_options(clock.today()), custom_id=RELEASE_MONTH_CUSTOM_ID
             )
         )
 
@@ -286,7 +286,7 @@ class ReleaseListFallbackView(discord.ui.View):
         super().__init__(timeout=None)
         self.add_item(
             _MonthSelect(
-                _month_options(today_utc()), custom_id=RELEASE_MONTH_CUSTOM_ID
+                _month_options(clock.today()), custom_id=RELEASE_MONTH_CUSTOM_ID
             )
         )
 
@@ -456,7 +456,7 @@ async def add_release(interaction: discord.Interaction, url: str) -> None:
     data = await _scrape(interaction, url)
     if data is None:
         return
-    if data.release_date <= today_utc():
+    if data.release_date <= clock.today():
         await interaction.followup.send(
             t("releases.errors.not_in_future"), ephemeral=True
         )
@@ -491,7 +491,7 @@ async def update_release(
     data = await _scrape(interaction, url)
     if data is None:
         return
-    if data.release_date <= today_utc():
+    if data.release_date <= clock.today():
         await interaction.followup.send(
             t("releases.errors.not_in_future"), ephemeral=True
         )

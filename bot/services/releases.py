@@ -31,6 +31,7 @@ from ..texts import t
 from .embeds import new_embed, set_transparent_image
 from .level import utcnow
 from .members import resolve_members
+from .reset import RELEASE_ANNOUNCEMENT_DELAY, clock
 from .release_sources import BookData, book_data_to_dict
 from .search import search_key
 from .text import ordinal, truncate
@@ -43,28 +44,12 @@ DRAFT_TTL = timedelta(hours=2)
 EMBEDS_PER_MESSAGE = 10
 # Default retention for released books before the cleanup job purges them.
 DEFAULT_PURGE_DAYS = 30
-# Default UTC hour the daily release announcements are posted.
-DEFAULT_POST_HOUR = 13
 # Discord rejects a message whose embeds total more than 6000 characters;
 # stay under it (the old bot used 5500 too).
 EMBED_MESSAGE_LIMIT = 5500
 MONTH_FIELDS = 25
 
 _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
-
-
-def today_utc() -> date:
-    """The current UTC date, matching the naive UTC timestamps we store."""
-    return utcnow().date()
-
-
-def is_post_due(now: datetime, *, post_hour: int) -> bool:
-    """Whether announcements may be posted at ``now`` (naive UTC).
-
-    Posts only on or after the configured hour, so a restart earlier in the
-    day does not announce the day's releases ahead of schedule.
-    """
-    return now.hour >= post_hour
 
 
 def _embed_size(embed: discord.Embed) -> int:
@@ -451,7 +436,6 @@ class ReleaseService:
         self._ping_role_id: int | None = None
         self._last_monthly_post: str | None = None
         self._purge_days = DEFAULT_PURGE_DAYS
-        self._post_hour = DEFAULT_POST_HOUR
         # Serialises posts so a manual run cannot race the scheduled loop.
         self._post_lock = asyncio.Lock()
 
@@ -467,10 +451,6 @@ class ReleaseService:
     def purge_days(self) -> int:
         return self._purge_days
 
-    @property
-    def post_hour(self) -> int:
-        return self._post_hour
-
     async def reload(self) -> None:
         async with session_scope() as session:
             row = (
@@ -485,9 +465,6 @@ class ReleaseService:
         self._last_monthly_post = row.last_monthly_post if row else None
         self._purge_days = (
             row.purge_days if row and row.purge_days else DEFAULT_PURGE_DAYS
-        )
-        self._post_hour = (
-            row.post_hour if row and row.post_hour else DEFAULT_POST_HOUR
         )
 
     async def set_channel(self, channel_id: int) -> None:
@@ -538,23 +515,6 @@ class ReleaseService:
                 row.purge_days = days
             await session.commit()
         self._purge_days = days
-
-    async def set_post_hour(self, hour: int) -> None:
-        async with session_scope() as session:
-            row = await self._find_setting(session)
-            if row is None:
-                session.add(
-                    ReleaseSetting(
-                        guild_id=self.guild_id,
-                        channel_id=self._channel_id or 0,
-                        ping_role_id=self._ping_role_id,
-                        post_hour=hour,
-                    )
-                )
-            else:
-                row.post_hour = hour
-            await session.commit()
-        self._post_hour = hour
 
     async def _find_setting(self, session) -> ReleaseSetting | None:
         return (
@@ -669,7 +629,7 @@ class ReleaseService:
                 .select_from(BookRelease)
                 .where(
                     BookRelease.guild_id == self.guild_id,
-                    BookRelease.release_date >= today_utc(),
+                    BookRelease.release_date >= clock.today(),
                 )
             )
         return count or 0
@@ -681,7 +641,7 @@ class ReleaseService:
                     select(BookRelease)
                     .where(
                         BookRelease.guild_id == self.guild_id,
-                        BookRelease.release_date >= today_utc(),
+                        BookRelease.release_date >= clock.today(),
                     )
                     .order_by(*_release_order(ascending=True))
                     .offset(offset)
@@ -698,7 +658,7 @@ class ReleaseService:
                 .select_from(BookRelease)
                 .where(
                     BookRelease.guild_id == self.guild_id,
-                    BookRelease.release_date >= today_utc(),
+                    BookRelease.release_date >= clock.today(),
                     BookRelease.release_date < target,
                 )
             )
@@ -786,7 +746,7 @@ class ReleaseService:
 
     async def purge_old_releases(self, *, today: date | None = None) -> int:
         """Delete releases older than the configured retention window."""
-        cutoff = (today or today_utc()) - timedelta(days=self._purge_days)
+        cutoff = (today or clock.today()) - timedelta(days=self._purge_days)
         async with session_scope() as session:
             result = await session.execute(
                 delete(BookRelease).where(
@@ -859,28 +819,21 @@ class ReleaseService:
         *,
         now: datetime | None = None,
     ) -> int:
-        """Post the day's releases and (once a month) the monthly overview.
+        """Post the monthly overview and the day's releases.
 
-        Does nothing before the configured UTC hour; everything stays due and
-        is posted by the next run at or after that hour.
+        The overview goes out when the reset day starts and the day's releases
+        an hour later. Anything not yet announced stays due, so a later run
+        catches up.
         """
-        if not is_post_due(now or utcnow(), post_hour=self._post_hour):
-            return 0
+        now = now or utcnow()
+        today = clock.day_of(now)
         async with self._post_lock:
-            return await self._post_due(guild, channel, client)
-
-    async def _post_due(
-        self,
-        guild: discord.Guild,
-        channel: discord.abc.Messageable,
-        client: discord.Client,
-    ) -> int:
-        today = today_utc()
-        posted = await self._post_daily(
-            guild, channel, client, await self._due_releases(today)
-        )
-        await self._maybe_post_monthly(guild, channel, client, today)
-        return posted
+            await self._maybe_post_monthly(guild, channel, client, today)
+            if now < clock.start_of(today) + RELEASE_ANNOUNCEMENT_DELAY:
+                return 0
+            return await self._post_daily(
+                guild, channel, client, await self._due_releases(today)
+            )
 
     async def force_post_daily(
         self,
@@ -890,7 +843,7 @@ class ReleaseService:
     ) -> int:
         """Post today's releases, even ones already announced."""
         async with self._post_lock:
-            books = await self._today_releases(today_utc())
+            books = await self._today_releases(clock.today())
             return await self._post_daily(guild, channel, client, books)
 
     async def force_post_monthly(
@@ -902,7 +855,7 @@ class ReleaseService:
         """Post the current month's overview without moving the monthly marker."""
         async with self._post_lock:
             return await self._post_monthly(
-                guild, channel, client, today_utc(), mark_posted=False
+                guild, channel, client, clock.today(), mark_posted=False
             )
 
     async def _today_releases(self, today: date) -> list[BookRelease]:

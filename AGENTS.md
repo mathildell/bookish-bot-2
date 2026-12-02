@@ -14,8 +14,8 @@ Implemented features:
   to them.
 - **Levels** — members earn XP from messages; each level grants the configured
   reward role. `/xp leaderboard` switches between all-time and the current
-  Monday-to-Sunday week. A top-10 weekly leaderboard is posted on Sundays at
-  the configurable hour, and the weekly totals roll over for the next week. Admins
+  Monday-to-Sunday week. A top-10 weekly leaderboard is posted at the first
+  daily reset of each week (Monday), which is also when the weekly totals roll over. Admins
   can grant additive role- and channel/thread-based message XP boosts via
   `/xp boosts set|remove`. Each reward role's icon is mirrored as an
   application emoji (uploaded, replaced or deleted as rewards and role icons
@@ -29,7 +29,7 @@ Implemented features:
   are held until an admin sets one.
 - **Book releases** — track upcoming Goodreads/NetGalley books (scraped with a
   headless browser) and announce them: an overview on the 1st of each month and
-  the day's releases every day. Releases are pruned from the database after a
+  the day's releases every day. The overview goes out at the daily reset and the day's releases an hour after it. Releases are pruned from the database after a
   configurable retention window (default 30 days). Each release carries a
   guild-unique `reference` handle (title's first two words, then three, then a
   random suffix); commands accept either the numeric id or the handle.
@@ -63,14 +63,14 @@ Implemented features:
   have been earned.
 - **Settings** — `/settings list|edit` let admins view and set the bot's runtime
   settings: the daily cleanup retention windows (old releases, streak logs), the
-  review repost cooldown, the UTC hours release announcements and the weekly XP
-  leaderboard are posted, the admins' updates channel, the transparent embed
+  review repost cooldown, the daily reset hour (UTC) shared by the weekly XP rollover,
+  releases and the bi-weekly theme, the admins' updates channel, the transparent embed
   background, the default embed colour, the coupon fallback image, the buddy
   read forum channel + reference message link and the Goodreads session cookie
   (write-only; only set/none is shown). This is the home for values that used to
   live in `config.yaml`.
 - **Chatbot** — `/chatbot` groups a settings overview (`/chatbot settings`: on/off, model and reachability, limits, prompt overrides), an on/off toggle for the AI replies (while off, members get a short notice and Ollama is never contacted), model selection (a chat model for replies and a persona-free utility model for structured tasks such as reminders), prompt overrides (persona/name/biography instructions), and member userinfo (moved from `/bio`). Member bios are auto-cleared when they leave the server.
-- **Bi-weekly themes** — admins maintain a deck of theme cards; members can search the deck (`/biweekly-theme cards search`) and suggest cards (`/biweekly-theme cards suggest`), which admins approve or refuse; every two weeks the bot posts one unsent card at a configured UTC weekday/hour in the configured channel (optional role ping). The prompt and optional description are rendered in white onto `assets/weeklytheme/template.png` with the period running from the day after posting through the next 13 days; the image is attached directly to the Discord message, with the prompt as message content. Each post is pinned in the channel, unpinning the previous card's post. Cards retire once posted and the deck resets when empty; missed runs are skipped. `/biweekly-theme force` posts one now (consuming a card without affecting the schedule). Render failures notify the updates channel once and skip that run, with no fallback image. CSV import with duplicate protection. Submissions are marked by admins: any
+- **Bi-weekly themes** — admins maintain a deck of theme cards; members can search the deck (`/biweekly-theme cards search`) and suggest cards (`/biweekly-theme cards suggest`), which admins approve or refuse; every two weeks the bot posts one unsent card on a configured weekday at the daily reset (XP payout at the reset, card 10 minutes later) in the configured channel (optional role ping). The prompt and optional description are rendered in white onto `assets/weeklytheme/template.png` with the period running from the day after posting through the next 13 days; the image is attached directly to the Discord message, with the prompt as message content. Each post is pinned in the channel, unpinning the previous card's post. Cards retire once posted and the deck resets when empty; missed runs are skipped. `/biweekly-theme force` posts one now (consuming a card without affecting the schedule). Render failures notify the updates channel once and skip that run, with no fallback image. CSV import with duplicate protection. Submissions are marked by admins: any
   message in the theme channel since the card's post that the bot or a member with Manage
   Server reacted to with the submission emoji (`/biweekly-theme emoji set`,
   default `biweekly_theme.settlement.emoji`) counts, once per author. When the
@@ -252,6 +252,7 @@ bot/
     biweekly_theme.py      theme deck/schedule/due-post helpers + validation
     tickets.py             ticket settings/tickets + embeds + Reopen button expiry
     view_messages.py       tracked public views (restore/expiry/purge)
+    reset.py               bot-wide daily reset clock (reset days, weekly/release/theme timing)
     timezones.py           IANA timezone search/validation + naive-UTC helpers shared by streaks, reminders and birthdays
     weekdays.py            weekday names shared by reminders and themes
     settings.py            bot-wide settings (updates channel, embed image/colour)
@@ -294,6 +295,11 @@ additively adds any columns the models declare but existing tables lack, so a
 deploy that introduces a column no longer breaks the running schema. Destructive
 changes (drops, renames, type changes, data backfills) still require a migration
 script in `scripts/`.
+
+Obsolete columns (kept in the schema, no longer read or written; drop them in a
+cleanup migration): `weekly_settings.post_hour`, `release_settings.post_hour` and
+`biweekly_theme_settings.hour`. They were replaced by
+`bot_settings.daily_reset_hour`.
 
 ## Deployment
 

@@ -188,11 +188,12 @@ class WeeklySetting(Base):
         BigInteger, unique=True, index=True, nullable=False
     )
     channel_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    # UTC hour (1-23) the weekly leaderboard is posted on Sundays.
+    # OBSOLETE: replaced by BotSetting.daily_reset_hour; no longer read or
+    # written. Drop it in a cleanup migration.
     post_hour: Mapped[int] = mapped_column(
         Integer, nullable=False, default=12, server_default="12"
     )
-    # Sunday the board was last posted (idempotency marker).
+    # Reset day the board was last posted (idempotency marker).
     last_posted_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -487,7 +488,8 @@ class ReleaseSetting(Base):
     purge_days: Mapped[int] = mapped_column(
         Integer, nullable=False, default=30, server_default="30"
     )
-    # UTC hour (1-23) the daily release announcements are posted.
+    # OBSOLETE: replaced by BotSetting.daily_reset_hour; no longer read or
+    # written. Drop it in a cleanup migration.
     post_hour: Mapped[int] = mapped_column(
         Integer, nullable=False, default=13, server_default="13"
     )
@@ -679,6 +681,8 @@ class BotSetting(Base):
     updates_channel_id: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True
     )
+    # UTC hour (0-23) the bot-wide daily reset happens.
+    daily_reset_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Publicly reachable image used as a transparent embed background.
     transparent_embed_image: Mapped[str | None] = mapped_column(
         String(512), nullable=True
@@ -1011,9 +1015,11 @@ class BiweeklyThemeSetting(Base):
     channel_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Role pinged in the message content; optional.
     role_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    # Python weekday (0-6) and UTC hour the theme is posted on; null until
-    # an admin sets the schedule.
+    # Python weekday (0-6) the theme is posted on; null until an admin sets
+    # the schedule. The hour is the global daily reset.
     weekday: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # OBSOLETE: replaced by BotSetting.daily_reset_hour; no longer read or
+    # written. Drop it in a cleanup migration.
     hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Whether the bi-weekly schedule is running.
     enabled: Mapped[bool] = mapped_column(default=True, nullable=False)

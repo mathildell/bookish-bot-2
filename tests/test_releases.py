@@ -9,42 +9,39 @@ from datetime import datetime
 from bot.services import releases as release_service
 
 
-class PostHourTests(unittest.TestCase):
-    def test_before_the_hour_is_not_due(self) -> None:
-        self.assertFalse(
-            release_service.is_post_due(
-                datetime(2026, 11, 17, 9, 59), post_hour=13
-            )
-        )
+class _Recorder(release_service.ReleaseService):
+    def __init__(self) -> None:
+        super().__init__(guild_id=1)
+        self.monthly = 0
+        self.daily = 0
 
-    def test_on_the_hour_is_due(self) -> None:
-        self.assertTrue(
-            release_service.is_post_due(
-                datetime(2026, 11, 17, 13, 0), post_hour=13
-            )
-        )
+    async def _maybe_post_monthly(self, guild, channel, client, today) -> None:
+        self.monthly += 1
 
-    def test_after_the_hour_is_due(self) -> None:
-        self.assertTrue(
-            release_service.is_post_due(
-                datetime(2026, 11, 17, 18, 30), post_hour=13
-            )
-        )
+    async def _due_releases(self, today):
+        return []
+
+    async def _post_daily(self, guild, channel, client, books) -> int:
+        self.daily += 1
+        return 1
 
 
 class PostDueTests(unittest.TestCase):
-    def test_posts_nothing_before_the_hour(self) -> None:
-        service = release_service.ReleaseService(guild_id=1)
-        service._post_hour = 13
-        posted = asyncio.run(
-            service.post_due(
-                None,  # type: ignore[arg-type]
-                None,  # type: ignore[arg-type]
-                None,  # type: ignore[arg-type]
-                now=datetime(2026, 11, 17, 8, 0),
-            )
-        )
-        self.assertEqual(posted, 0)
+    # The reset is 06:00 UTC.
+    def _run(self, now: datetime) -> tuple[_Recorder, int]:
+        service = _Recorder()
+        posted = asyncio.run(service.post_due(None, None, None, now=now))
+        return service, posted
+
+    def test_monthly_overview_goes_out_at_the_reset(self) -> None:
+        service, posted = self._run(datetime(2026, 10, 20, 6, 0))
+        self.assertEqual((service.monthly, service.daily, posted), (1, 0, 0))
+
+    def test_daily_releases_wait_an_hour_after_the_reset(self) -> None:
+        service, posted = self._run(datetime(2026, 10, 20, 6, 59))
+        self.assertEqual(service.daily, 0)
+        service, posted = self._run(datetime(2026, 10, 20, 7, 0))
+        self.assertEqual((service.daily, posted), (1, 1))
 
 
 if __name__ == "__main__":

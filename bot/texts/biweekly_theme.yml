@@ -17,10 +17,9 @@ biweekly_theme:
   schedule:
     group_description: "When the bi-weekly theme is posted"
     set:
-      description: "Set the day and hour (UTC) the theme is posted on"
-      param_day: "Day of the week (UTC)"
-      param_hour: "Hour of the day (UTC, 0-23)"
-      success: "Themes will be posted every other %{weekday} at %{hour}:00 UTC."
+      description: "Set the day of the week the theme is posted on (at the daily reset)"
+      param_day: "Day of the week (the reset day it ends on)"
+      success: "Themes will be posted every other %{weekday} at the daily reset (%{time})."
   toggle:
     description: "Pause or resume the bi-weekly theme"
     success_active: "Bi-weekly themes are active again."
@@ -53,7 +52,7 @@ biweekly_theme:
     role_field: "Role"
     schedule_field: "Schedule"
     schedule_unset: "Not set"
-    schedule_value: "Every second %{weekday} at %{hour}:00 UTC"
+    schedule_value: "Every second %{weekday} at the daily reset (%{time})"
     state_field: "Status"
     state_active: "Active"
     state_paused: "Paused"
@@ -140,7 +139,6 @@ biweekly_theme:
     duplicate_card: "A card with the prompt “%{title}” is already in the deck."
     card_not_found: "I couldn’t find a card with id %{id}."
     invalid_weekday: "That isn’t a day of the week I recognise."
-    invalid_hour: "`%{hour}` isn’t a valid hour of the day (0-23)."
     image_failed: "I couldn’t create the card image for “%{title}”: %{error}"
 
   settlement:

@@ -11,13 +11,14 @@ colours.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import timezone
 
 import discord
 from discord import app_commands
 
 from ..services.coupons import DEFAULT_FALLBACK_IMAGE
 from ..services.embeds import new_embed
+from ..services import reset
 from ..client import bot_of
 from ..texts import t
 from .bot_say import parse_message_link
@@ -33,8 +34,7 @@ settings_group = app_commands.Group(
 PURGE_BOOK_RELEASES = "purge_book_releases"
 PURGE_STREAK_LOGS = "purge_streak_logs"
 REVIEW_REPOST_COOLDOWN = "review_repost_cooldown_days"
-RELEASES_POST_HOUR = "releases_post_hour"
-WEEKLY_LEADERBOARD_HOUR = "weekly_leaderboard_hour"
+DAILY_RESET_HOUR = "daily_reset_hour"
 BOT_UPDATES_CHANNEL = "bot_updates_channel_id"
 TRANSPARENT_IMAGE = "transparent_embed_image"
 DEFAULT_COLOR = "default_embed_color"
@@ -50,8 +50,7 @@ _KINDS = {
     PURGE_BOOK_RELEASES: "days",
     PURGE_STREAK_LOGS: "days",
     REVIEW_REPOST_COOLDOWN: "days",
-    RELEASES_POST_HOUR: "hour",
-    WEEKLY_LEADERBOARD_HOUR: "hour",
+    DAILY_RESET_HOUR: "hour",
     BOT_UPDATES_CHANNEL: "channel",
     TRANSPARENT_IMAGE: "url",
     DEFAULT_COLOR: "color",
@@ -67,7 +66,7 @@ SETTING_KEYS = tuple(_KINDS)
 
 MIN_DAYS = 1
 MAX_DAYS = 3650
-MIN_HOUR = 1
+MIN_HOUR = 0
 MAX_HOUR = 23
 # Literal accepted by the optional settings to unset them.
 CLEAR = "none"
@@ -92,7 +91,7 @@ def parse_days(raw: str) -> int:
 
 
 def parse_hour(raw: str) -> int:
-    """Parse a whole UTC hour within the allowed range."""
+    """Parse a whole hour of the day within the allowed range."""
     text = raw.strip()
     if not text.isdigit():
         raise ValueError(raw)
@@ -173,10 +172,7 @@ def _current_value(
         days = _current_days(interaction, key)
         return str(days), t("settings.list.unit_days", s="" if days == 1 else "s")
     if kind == "hour":
-        if key == WEEKLY_LEADERBOARD_HOUR:
-            hour = bot_of(interaction).weekly.post_hour
-        else:
-            hour = bot_of(interaction).releases.post_hour
+        hour = settings.daily_reset_hour
         return f"{hour:02d}:00", t("settings.list.unit_hour")
     if kind == "channel":
         if key == BUDDY_READ_CHANNEL:
@@ -251,11 +247,9 @@ async def apply_value(
         else:
             await bot_of(interaction).reviews.set_repost_cooldown_days(days)
     elif kind == "hour":
-        hour = parse_hour(raw)
-        if key == WEEKLY_LEADERBOARD_HOUR:
-            await bot_of(interaction).weekly.set_post_hour(hour)
-        else:
-            await bot_of(interaction).releases.set_post_hour(hour)
+        await bot_of(interaction).bot_settings.set_daily_reset_hour(
+            parse_hour(raw)
+        )
     elif kind == "channel":
         channel_id = parse_channel_id(raw)
         if (
@@ -374,27 +368,18 @@ async def edit(
         return
     kind = _KINDS[key]
     if kind == "hour":
-        try:
-            hour = parse_hour(value)
-            dt = datetime.now(timezone.utc).replace(
-                hour=hour, minute=0, second=0, microsecond=0
-            )
-            ts = int(dt.timestamp())
-            await interaction.response.send_message(
-                t(
-                    "settings.edit.success",
-                    label=setting_label(key),
-                    value=f"{hour:02d}:00 UTC (<t:{ts}:t>)",
-                )
-            )
-        except ValueError:
-            await interaction.response.send_message(
-                t(
-                    "settings.edit.success",
-                    label=setting_label(key),
+        ts = int(reset.clock.next_reset().replace(tzinfo=timezone.utc).timestamp())
+        await interaction.response.send_message(
+            t(
+                "settings.edit.success",
+                label=setting_label(key),
+                value=t(
+                    "settings.edit.value_with_time",
                     value=current_display(interaction, key),
-                )
+                    time=f"<t:{ts}:t>",
+                ),
             )
+        )
     else:
         await interaction.response.send_message(
             t(

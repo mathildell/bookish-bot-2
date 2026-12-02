@@ -89,6 +89,7 @@ from .notifications import (
     announce_theme_settlement_failed,
 )
 from .services import level as level_service
+from .services import reset
 from .services.birthdays import BirthdayService
 from .services.booster_react import BoosterReactService, parse_emoji
 from .services.booster_role import BoosterRoleService
@@ -572,10 +573,8 @@ async def run() -> None:
 
     @tasks.loop(time=HOURLY_TIMES)
     async def post_releases() -> None:
-        # Runs hourly so the post hour can be changed at runtime; only the
-        # configured UTC hour actually posts.
-        if discord.utils.utcnow().hour != releases.post_hour:
-            return
+        # Runs hourly so the reset hour can be changed at runtime; the service
+        # only posts what is due since the reset.
         await post_releases_now()
 
     @post_releases.before_loop
@@ -909,7 +908,8 @@ async def run() -> None:
             )
             return
 
-        week_start = level_service.week_start_for(now.date())
+        day = reset.clock.day_of(now)
+        week_start = level_service.week_start_for(day - timedelta(days=1))
         rows = await weekly.top(
             week_start=week_start,
             limit=level_service.WEEKLY_LEADERBOARD_SIZE,
@@ -931,7 +931,7 @@ async def run() -> None:
             )
             return
 
-        await weekly.mark_posted(now.date())
+        await weekly.mark_posted(day)
         logger.info("Posted the weekly XP leaderboard")
 
     @tasks.loop(time=HOURLY_TIMES)
@@ -998,7 +998,7 @@ async def run() -> None:
                 title=exc.card.title,
                 error=exc.cause,
             )
-            await biweekly_theme.mark_attempted(now.date())
+            await biweekly_theme.mark_attempted(reset.clock.day_of(now))
             return
         except discord.HTTPException:
             logger.warning("Could not post the theme", exc_info=True)
@@ -1007,7 +1007,7 @@ async def run() -> None:
             logger.warning("Theme is due but the deck is empty")
             await biweekly_theme.save_cycle(None)
             return
-        await biweekly_theme.mark_posted(now.date())
+        await biweekly_theme.mark_posted(reset.clock.day_of(now))
         logger.info("Posted the bi-weekly theme")
 
     @tasks.loop(time=HOURLY_TIMES)
@@ -1173,17 +1173,14 @@ async def run() -> None:
 
         await weekly.reload()
         logger.info(
-            "Weekly leaderboard channel: %s (Sunday %02d:00 UTC)",
-            weekly.channel_id,
-            weekly.post_hour,
+            "Weekly leaderboard channel: %s", weekly.channel_id
         )
 
         await biweekly_theme.reload()
         logger.info(
-            "Bi-weekly theme channel: %s (weekday %s, %s UTC)",
+            "Bi-weekly theme channel: %s (weekday %s)",
             biweekly_theme.channel_id,
             biweekly_theme.weekday,
-            biweekly_theme.hour,
         )
 
         if not reconcile_boosters.is_running():

@@ -11,10 +11,10 @@ from sqlalchemy import func, select
 
 from ..db import session_scope
 from ..models import UserXP, WeeklySetting, WeeklyXP
+from .reset import clock
 
-DEFAULT_WEEKLY_POST_HOUR = 12
 WEEKLY_LEADERBOARD_SIZE = 10
-SUNDAY = 6
+MONDAY = 0
 
 
 def utcnow() -> datetime:
@@ -130,7 +130,7 @@ async def _bump_weekly_xp(
     weekly = await _get_or_create_weekly(
         session, guild_id=guild_id, user_id=user_id
     )
-    week_start = week_start_for(utcnow().date())
+    week_start = week_start_for(clock.today())
     if weekly.week_start != week_start:
         weekly.week_start = week_start
         weekly.xp = 0
@@ -288,15 +288,14 @@ async def page_of_weekly_xp(
     return [standing_from_weekly(weekly, user_xp) for weekly, user_xp in result]
 
 
-def is_weekly_post_due(
-    now: datetime, *, post_hour: int, last_posted_on: date | None
-) -> bool:
-    """Whether the weekly leaderboard should be posted at ``now``."""
-    return (
-        now.weekday() == SUNDAY
-        and now.hour >= post_hour
-        and last_posted_on != now.date()
-    )
+def is_weekly_post_due(now: datetime, *, last_posted_on: date | None) -> bool:
+    """Whether the weekly leaderboard should be posted at ``now``.
+
+    It goes out when the week's first reset day starts, covering the week
+    that just ended; a later run that day still catches up.
+    """
+    day = clock.day_of(now)
+    return day.weekday() == MONDAY and last_posted_on != day
 
 
 class WeeklyLeaderboardService:
@@ -305,24 +304,16 @@ class WeeklyLeaderboardService:
     def __init__(self, guild_id: int) -> None:
         self.guild_id = guild_id
         self._channel_id: int | None = None
-        self._post_hour = DEFAULT_WEEKLY_POST_HOUR
         self._last_posted_on: date | None = None
 
     @property
     def channel_id(self) -> int | None:
         return self._channel_id
 
-    @property
-    def post_hour(self) -> int:
-        return self._post_hour
-
     async def reload(self) -> None:
         async with session_scope() as session:
             row = await self._find_setting(session)
         self._channel_id = row.channel_id if row else None
-        self._post_hour = (
-            row.post_hour if row and row.post_hour else DEFAULT_WEEKLY_POST_HOUR
-        )
         self._last_posted_on = row.last_posted_on if row else None
 
     async def set_channel(self, channel_id: int) -> None:
@@ -335,20 +326,8 @@ class WeeklyLeaderboardService:
             await session.commit()
         self._channel_id = channel_id
 
-    async def set_post_hour(self, hour: int) -> None:
-        async with session_scope() as session:
-            row = await self._find_setting(session)
-            if row is None:
-                row = WeeklySetting(guild_id=self.guild_id)
-                session.add(row)
-            row.post_hour = hour
-            await session.commit()
-        self._post_hour = hour
-
     def is_due(self, now: datetime) -> bool:
-        return is_weekly_post_due(
-            now, post_hour=self._post_hour, last_posted_on=self._last_posted_on
-        )
+        return is_weekly_post_due(now, last_posted_on=self._last_posted_on)
 
     async def top(
         self, *, week_start: date, limit: int = WEEKLY_LEADERBOARD_SIZE

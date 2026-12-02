@@ -20,9 +20,9 @@ from sqlalchemy import select, update
 from ..db import session_scope
 from ..models import BiweeklyThemeCard, BiweeklyThemeSetting, BiweeklyThemeSuggestion
 from ..texts import t
-from .hours import check_hour
 from . import level as level_service
 from .level import utcnow
+from .reset import clock
 from .search import search_key
 from .theme_images import render_theme, theme_period
 
@@ -65,10 +65,6 @@ class CardNotFound(BiweeklyThemeError):
 
 class InvalidWeekday(BiweeklyThemeError):
     key = "biweekly_theme.errors.invalid_weekday"
-
-
-class InvalidHour(BiweeklyThemeError):
-    key = "biweekly_theme.errors.invalid_hour"
 
 
 class ThemeImageError(BiweeklyThemeError):
@@ -120,15 +116,10 @@ def validate_weekday(weekday: int) -> int:
     return weekday
 
 
-def validate_hour(hour: int) -> int:
-    return check_hour(hour, InvalidHour)
-
-
 def is_post_due(
     now: datetime,
     *,
     weekday: int | None,
-    hour: int | None,
     enabled: bool,
     last_posted_on: date | None,
     last_attempted_on: date | None,
@@ -139,11 +130,12 @@ def is_post_due(
     skipped rather than made up later. A failed attempt still advances the
     cadence so the hourly loop cannot repeat the same alert all day.
     """
-    if not enabled or weekday is None or hour is None:
+    if not enabled or weekday is None:
         return False
-    if now.weekday() != weekday or now.hour != hour:
+    day = clock.day_of(now)
+    if day.weekday() != weekday or not clock.in_reset_hour(now):
         return False
-    if last_attempted_on == now.date():
+    if last_attempted_on == day:
         return False
     anchors = [
         day
@@ -152,7 +144,7 @@ def is_post_due(
     ]
     if not anchors:
         return True
-    return (now.date() - max(anchors)).days >= POST_INTERVAL_DAYS
+    return (day - max(anchors)).days >= POST_INTERVAL_DAYS
 
 
 def format_posted_date(day: date) -> str:
@@ -262,7 +254,6 @@ class BiweeklyThemeService:
         self._channel_id: int | None = None
         self._role_id: int | None = None
         self._weekday: int | None = None
-        self._hour: int | None = None
         self._enabled = True
         self._last_posted_on: date | None = None
         self._last_attempted_on: date | None = None
@@ -285,10 +276,6 @@ class BiweeklyThemeService:
     @property
     def weekday(self) -> int | None:
         return self._weekday
-
-    @property
-    def hour(self) -> int | None:
-        return self._hour
 
     @property
     def enabled(self) -> bool:
@@ -328,7 +315,6 @@ class BiweeklyThemeService:
         self._channel_id = row.channel_id if row else None
         self._role_id = row.role_id if row else None
         self._weekday = row.weekday if row else None
-        self._hour = row.hour if row else None
         self._enabled = bool(row.enabled) if row else True
         self._last_posted_on = row.last_posted_on if row else None
         self._last_attempted_on = row.last_attempted_on if row else None
@@ -361,16 +347,13 @@ class BiweeklyThemeService:
             await session.commit()
         self._submission_emoji = emoji
 
-    async def set_schedule(self, weekday: int, hour: int) -> None:
+    async def set_schedule(self, weekday: int) -> None:
         validate_weekday(weekday)
-        validate_hour(hour)
         async with session_scope() as session:
             row = await self._settings(session, create=True)
             row.weekday = weekday
-            row.hour = hour
             await session.commit()
         self._weekday = weekday
-        self._hour = hour
 
     async def set_enabled(self, enabled: bool) -> None:
         async with session_scope() as session:
@@ -478,7 +461,6 @@ class BiweeklyThemeService:
         return is_post_due(
             now,
             weekday=self._weekday,
-            hour=self._hour,
             enabled=self._enabled,
             last_posted_on=self._last_posted_on,
             last_attempted_on=self._last_attempted_on,
@@ -693,7 +675,7 @@ class BiweeklyThemeService:
                 card = await self.pick_card()
                 if card is None:
                     return None
-            posted_on = posted_on or utcnow().date()
+            posted_on = posted_on or clock.today()
             start, end = theme_period(posted_on)
             try:
                 path = render_theme(

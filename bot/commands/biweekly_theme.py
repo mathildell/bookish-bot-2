@@ -7,6 +7,7 @@ and what the deck of theme cards says.
 from __future__ import annotations
 
 import logging
+from datetime import timezone
 
 import discord
 from discord import app_commands
@@ -23,6 +24,7 @@ from ..services.biweekly_theme import (
     validate_title,
 )
 from ..services.booster_react import parse_emoji
+from ..services.reset import clock
 from ..services.theme_submissions import preview_cycle
 from ..services.weekdays import WEEKDAY_NAMES
 from ..services.embeds import new_embed, set_transparent_image
@@ -85,18 +87,19 @@ def _service(interaction: discord.Interaction) -> BiweeklyThemeService:
     return bot_of(interaction).biweekly_theme
 
 
-def _hour_value(hour: int) -> str:
-    return f"{hour:02d}:00"
+def _reset_time() -> str:
+    """The daily reset as a Discord timestamp, shown in the viewer's timezone."""
+    return f"<t:{int(clock.next_reset().replace(tzinfo=timezone.utc).timestamp())}:t>"
 
 
 def _schedule_summary(service: BiweeklyThemeService) -> str:
-    if service.weekday is None or service.hour is None:
+    if service.weekday is None:
         return t("biweekly_theme.status.schedule_unset")
     weekday = t(f"components.weekday.{WEEKDAY_NAMES[service.weekday]}")
     return t(
         "biweekly_theme.status.schedule_value",
         weekday=weekday,
-        hour=_hour_value(service.hour),
+        time=_reset_time(),
     )
 
 
@@ -497,19 +500,14 @@ async def set_role(
 @schedule_group.command(
     name="set", description=t("biweekly_theme.schedule.set.description")
 )
-@app_commands.describe(
-    day=t("biweekly_theme.schedule.set.param_day"),
-    hour=t("biweekly_theme.schedule.set.param_hour"),
-)
+@app_commands.describe(day=t("biweekly_theme.schedule.set.param_day"))
 @app_commands.choices(day=DAY_CHOICES)
-async def set_schedule(
-    interaction: discord.Interaction, day: int, hour: int
-) -> None:
+async def set_schedule(interaction: discord.Interaction, day: int) -> None:
     if not await require_admin(interaction):
         return
     service = _service(interaction)
     try:
-        await service.set_schedule(day, hour)
+        await service.set_schedule(day)
     except BiweeklyThemeError as exc:
         await interaction.response.send_message(
             t(exc.key, **exc.variables), ephemeral=True
@@ -519,7 +517,7 @@ async def set_schedule(
         t(
             "biweekly_theme.schedule.set.success",
             weekday=t(f"components.weekday.{WEEKDAY_NAMES[day]}"),
-            hour=_hour_value(hour),
+            time=_reset_time(),
         )
     )
 

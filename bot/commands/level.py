@@ -11,6 +11,7 @@ from ..db import session_scope
 from ..models import UserXP
 from ..notifications import announce_level_up
 from ..services import level as level_service
+from ..services import reset
 from ..services.level_rewards import LevelRewardService, sync_member_roles
 from ..services.members import resolve_members
 from ..services.embeds import new_embed, set_transparent_image
@@ -351,8 +352,7 @@ class XpLeaderboardFallbackView(discord.ui.View):
 async def _leaderboard_embeds(
     interaction: discord.Interaction,
 ) -> tuple[discord.Embed, discord.Embed] | None:
-    now = level_service.utcnow()
-    week_start = level_service.week_start_for(now.date())
+    week_start = level_service.week_start_for(reset.clock.today())
     async with session_scope() as session:
         rows = await level_service.page_of_user_xp(
             session,

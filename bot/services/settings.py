@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from ..db import session_scope
 from ..models import BotSetting
+from .reset import DEFAULT_RESET_HOUR, clock
 
 
 class BotSettingsService:
@@ -33,6 +34,11 @@ class BotSettingsService:
         self._chat_prompt_info: str | None = None
         self._chat_enabled: bool | None = None
         self._goodreads_session_cookie: str | None = None
+        self._daily_reset_hour = DEFAULT_RESET_HOUR
+
+    @property
+    def daily_reset_hour(self) -> int:
+        return self._daily_reset_hour
 
     @property
     def updates_channel_id(self) -> int | None:
@@ -99,6 +105,9 @@ class BotSettingsService:
         async with session_scope() as session:
             row = await self._find(session)
         self._updates_channel_id = row.updates_channel_id if row else None
+        hour = row.daily_reset_hour if row else None
+        self._daily_reset_hour = DEFAULT_RESET_HOUR if hour is None else hour
+        clock.hour = self._daily_reset_hour
         self._transparent_embed_image = (
             row.transparent_embed_image if row else None
         )
@@ -131,6 +140,11 @@ class BotSettingsService:
     async def set_updates_channel(self, channel_id: int | None) -> None:
         await self._update(updates_channel_id=channel_id)
         self._updates_channel_id = channel_id
+
+    async def set_daily_reset_hour(self, hour: int) -> None:
+        await self._update(daily_reset_hour=hour)
+        self._daily_reset_hour = hour
+        clock.hour = hour
 
     async def set_transparent_embed_image(self, image: str | None) -> None:
         await self._update(transparent_embed_image=image)
