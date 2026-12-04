@@ -18,7 +18,7 @@ from .embeds import new_embed, set_transparent_image
 from .level_rewards import sync_member_roles
 from .members import resolve_member_lookups
 from .reference import fetch_source_message, repost_and_pin
-from .reset import utcnow
+from .reset import clock, utcnow
 from .tbr import (
     PARTICIPATION_XP,
     REMINDER_LEAD,
@@ -441,6 +441,17 @@ def roster_embeds(
     )
 
 
+async def _may_open_roster(service: TbrService, month: str) -> bool:
+    """Whether a month's participant list can be posted for the first time.
+
+    The month must have started and every earlier one must be closed, so a new
+    list never appears above results that are still to come.
+    """
+    if utcnow() < clock.start_of(first_day(month)):
+        return False
+    return all(row.month >= month for row in await service.unfinished_months())
+
+
 async def refresh_roster(
     guild: discord.Guild, service: TbrService, month: str
 ) -> None:
@@ -450,7 +461,9 @@ async def refresh_roster(
     if thread is None or row is None or row.state == STATE_DONE:
         return
     entries = await service.entries(month)
-    if not entries and row.roster_message_id is None:
+    if row.roster_message_id is None and (
+        not entries or not await _may_open_roster(service, month)
+    ):
         return
     embeds = roster_embeds(
         service.client, guild.id, month, entries, row.emoji, row.emoji2
@@ -480,20 +493,19 @@ async def update_roster(
         await refresh_roster(guild, service, month)
 
 
-async def _delete_roster(
+async def _unpin_roster(
     thread: discord.Thread, service: TbrService, month: str
 ) -> None:
+    """Unpin a closed month's participant list; the message itself stays."""
     row = await service.month(month)
     if row is None or row.roster_message_id is None:
         return
     try:
-        await thread.get_partial_message(row.roster_message_id).delete()
+        await thread.get_partial_message(row.roster_message_id).unpin()
     except discord.NotFound:
         pass
     except discord.HTTPException:
-        logger.warning("Could not delete the TBR participant list", exc_info=True)
-        return
-    await service.update_month(month, roster_message_id=None)
+        logger.warning("Could not unpin the TBR participant list", exc_info=True)
 
 
 def reminder_messages(user_ids: list[int], *, link: str, when: datetime) -> list[str]:
@@ -858,10 +870,13 @@ async def run_tally(
             except discord.HTTPException:
                 logger.warning("Could not post the TBR leaderboard", exc_info=True)
                 return False
-        await _delete_roster(masterpost, service, month)
+        await _unpin_roster(masterpost, service, month)
         await service.update_month(month, state=STATE_DONE)
         for member, level in level_ups:
             await announce_level_up(masterpost, member, level)
+        # Lists held back until this month was closed can go up now.
+        for later in await service.unfinished_months():
+            await refresh_roster(guild, service, later.month)
         return True
 
 

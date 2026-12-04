@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -249,6 +249,11 @@ class _FakeService(tbr_service.TbrService):
         )
         self.rows = {entry.id: entry for entry in entries}
         self.payments: list[int] = []
+        self.later: list[str] = []
+
+    async def unfinished_months(self):
+        rows = [self.row] if self.row.state != "done" else []
+        return rows + [SimpleNamespace(month=month) for month in self.later]
 
     async def month(self, month):
         return self.row
@@ -298,7 +303,7 @@ def _entry(number: int):
 
 class TallyTests(unittest.TestCase):
     def _run(self, service, readings, absent=()):
-        roster = SimpleNamespace(delete=AsyncMock())
+        roster = SimpleNamespace(delete=AsyncMock(), unpin=AsyncMock())
         masterpost = SimpleNamespace(
             send=AsyncMock(), get_partial_message=lambda _: roster
         )
@@ -350,6 +355,7 @@ class TallyTests(unittest.TestCase):
     def test_pays_posts_and_closes_once(self) -> None:
         entries = [_entry(1), _entry(2)]
         service = _FakeService(entries)
+        service.later = ["2027-01"]
         full = tbr_service.tally_books(books("read"))
         readings = {i: tbr_events.Reading(entries[i - 1], tally=full) for i in (1, 2)}
         done, masterpost, _ = self._run(service, readings, absent={2})
@@ -357,8 +363,9 @@ class TallyTests(unittest.TestCase):
         self.assertEqual(service.payments, [1])
         self.assertEqual(service.row.state, "done")
         masterpost.send.assert_awaited_once()
-        self.roster.delete.assert_awaited_once()
-        self.assertIsNone(service.row.roster_message_id)
+        self.roster.unpin.assert_awaited_once()
+        self.roster.delete.assert_not_awaited()
+        self.redraw.assert_awaited_once_with(None, service, "2027-01")
         done, masterpost, _ = self._run(service, readings)
         self.assertEqual(service.payments, [1])
         masterpost.send.assert_not_called()
@@ -621,6 +628,40 @@ class RosterUpkeepTests(unittest.TestCase):
         redraw.assert_awaited_once_with(None, service, "2026-12")
 
 
+class NewRosterTests(unittest.TestCase):
+    def _post(self, now: datetime, *unfinished: str):
+        message = SimpleNamespace(id=5, pin=AsyncMock())
+        thread = SimpleNamespace(send=AsyncMock(return_value=message))
+        row = SimpleNamespace(
+            state="open", roster_message_id=None, emoji=None, emoji2=None
+        )
+        service = SimpleNamespace(
+            client=MasterpostEmbedTests.client,
+            month=AsyncMock(return_value=row),
+            entries=AsyncMock(
+                return_value=[SimpleNamespace(user_id=1, thread_id=2, message_id=3)]
+            ),
+            unfinished_months=AsyncMock(
+                return_value=[SimpleNamespace(month=m) for m in unfinished]
+            ),
+            update_month=AsyncMock(),
+        )
+        with patch.object(
+            tbr_events, "_open_masterpost", AsyncMock(return_value=thread)
+        ), patch.object(tbr_events, "utcnow", lambda: now):
+            asyncio.run(
+                tbr_events.refresh_roster(SimpleNamespace(id=1), service, "2027-01")
+            )
+        return thread.send.await_count
+
+    def test_waits_for_the_month_to_start_and_earlier_ones_to_close(self) -> None:
+        start = tbr_service.clock.start_of(date(2027, 1, 1))
+        before = start - timedelta(minutes=1)
+        self.assertEqual(self._post(before, "2027-01"), 0)
+        self.assertEqual(self._post(start, "2026-12", "2027-01"), 0)
+        self.assertEqual(self._post(start, "2027-01", "2027-02"), 1)
+
+
 class RewardTests(unittest.TestCase):
     def test_everyone_gets_the_participation_xp_on_top(self) -> None:
         self.assertEqual(tbr_service.reward(tbr_service.tally_books([]), 500), 1000)
@@ -676,9 +717,9 @@ class MasterpostEmbedTests(unittest.TestCase):
             self.client, "2026-12", [standing(5, full, 800)], max_xp=800, emoji="X"
         )
         self.assertTrue(
-            embed.description.startswith("## X December 2026 TBR results X")
+            embed.description.startswith("## X December 2026 Leaderboard X")
         )
-        self.assertIn("800 XP", embed.description)
+        self.assertIn("max `800` XP", embed.description)
         self.assertIn("**`800` XP**", embed.description)
 
 

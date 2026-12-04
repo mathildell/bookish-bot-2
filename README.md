@@ -706,15 +706,18 @@ removed once an edit brings it back under.
 The masterpost thread holds a pinned participant list per month, titled with the
 month's emoji (`/tbr emoji set kind: participants`, 📚 while unset). It is
 redrawn whenever participants or the emoji change, and hourly. Each
-participant's entry links to their tracked list message. The list is deleted
-when the month's results are posted. Two days before the end of the month the
-bot pings the participants there. At the daily reset on the 1st the chatbot's
-utility model reads every list: a finished book is worth 1 point, a DNF 0.5,
-anything else 0. A book with a star rating after it on its line counts as read
-unless it is a DNF. Each model request here may take up to five minutes, and the
-model's thinking mode is off. Custom emojis reach the model as `:name:`.
-Decorative emoji rows are left out, and a legend only counts if the post spells
-out at least two different statuses in words. The legend in the first post of a
+participant's entry links to their tracked list message. A month's list is first
+posted once the month has started and every earlier month has been tallied (a
+failed tally holds it back until a retry succeeds); lists are tracked and marked
+in the meantime. When a month's results are posted its list stays in the thread
+but is unpinned. Two days before the end of the month the bot pings the
+participants there. At the daily reset on the 1st the chatbot's utility model
+reads every list: a finished book is worth 1 point, a DNF 0.5, anything else 0.
+A book with a star rating after it on its line counts as read unless it is a
+DNF. Each model request here may take up to five minutes, and the model's
+thinking mode is off. Custom emojis reach the model as `:name:`. Decorative
+emoji rows are left out, and a legend only counts if the post spells out at
+least two different statuses in words. The legend in the first post of a
 member's thread is read once, saved, and handed to the model as an older hint
 (the current list comes first). It is read again at the next tally only if an
 edit changes the legend's lines (or edits a post that had none); a saved legend
