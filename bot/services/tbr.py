@@ -111,6 +111,36 @@ def tally_of(entry: TbrEntry) -> Tally:
     )
 
 
+@dataclass(frozen=True)
+class Standing:
+    """One member's result, with the XP position it was awarded from."""
+
+    user_id: int
+    tally: Tally
+    xp: int
+    total_before: int
+    frozen: bool
+
+    @property
+    def change(self) -> level_service.LevelChangeResult:
+        return level_service.preview_level_change(
+            level_service.level_from_total_xp(self.total_before),
+            self.total_before,
+            0 if self.frozen else self.xp,
+        )
+
+
+def standing_of(entry: TbrEntry) -> Standing:
+    """The result of an entry that has been paid."""
+    return Standing(
+        user_id=entry.user_id,
+        tally=tally_of(entry),
+        xp=entry.xp or 0,
+        total_before=entry.total_before or 0,
+        frozen=bool(entry.xp_frozen),
+    )
+
+
 def month_id(year: int, month: int) -> str:
     return f"{year:04d}-{month:02d}"
 
@@ -349,21 +379,46 @@ class TbrService:
                 await session.commit()
 
     async def pay(self, entry_id: int) -> level_service.LevelChangeResult | None:
-        """Award an entry's XP once; ``None`` when it was already paid."""
+        """Award an entry's XP once; ``None`` when it was already settled.
+
+        A member whose XP is frozen is settled without receiving anything.
+        """
         async with session_scope() as session:
             row = await session.get(TbrEntry, entry_id, with_for_update=True)
             if row is None or row.paid:
                 return None
-            row.xp = tally_of(row).xp(self.max_xp)
-            row.paid = True
-            change = await level_service.add_xp(
-                session,
-                guild_id=self.guild_id,
-                user_id=row.user_id,
-                amount=row.xp,
+            user_xp = await level_service.get_user_xp(
+                session, guild_id=self.guild_id, user_id=row.user_id
             )
+            row.xp = tally_of(row).xp(self.max_xp)
+            row.total_before = user_xp.total_xp if user_xp else 0
+            row.xp_frozen = bool(user_xp and user_xp.xp_frozen)
+            row.paid = True
+            if row.xp_frozen:
+                change = standing_of(row).change
+            else:
+                change = await level_service.add_xp(
+                    session,
+                    guild_id=self.guild_id,
+                    user_id=row.user_id,
+                    amount=row.xp,
+                )
             await session.commit()
             return change
+
+    async def projected_standing(self, user_id: int, tally: Tally) -> Standing:
+        """What a list would earn its owner if it were paid now."""
+        async with session_scope() as session:
+            user_xp = await level_service.get_user_xp(
+                session, guild_id=self.guild_id, user_id=user_id
+            )
+        return Standing(
+            user_id=user_id,
+            tally=tally,
+            xp=tally.xp(self.max_xp),
+            total_before=user_xp.total_xp if user_xp else 0,
+            frozen=bool(user_xp and user_xp.xp_frozen),
+        )
 
     async def _select_entries(self, *conditions) -> list[TbrEntry]:
         async with session_scope() as session:

@@ -24,3 +24,10 @@ def ordinal(number: int) -> str:
         number=number,
         suffix=t(f"components.ordinal.{suffix}"),
     )
+
+
+def placement(index: int) -> str:
+    """Render a zero-based leaderboard position."""
+    if index < 3:
+        return t(f"components.leaderboard.placement_{index + 1}")
+    return t("components.leaderboard.placement_other", place=index + 1)

@@ -12,6 +12,7 @@ import discord
 from ..models import TbrEntry
 from ..notifications import announce_level_up
 from ..texts import t
+from . import level as level_service
 from .channels import resolve_updates_channel
 from .embeds import new_embed, set_transparent_image
 from .level_rewards import sync_member_roles
@@ -23,6 +24,7 @@ from .tbr import (
     STATE_DONE,
     STATE_FAILED,
     STATE_OPEN,
+    Standing,
     Tally,
     TbrService,
     first_day,
@@ -30,10 +32,11 @@ from .tbr import (
     list_month,
     months_in_play,
     tally_books,
-    tally_of,
+    standing_of,
     tally_time,
 )
 from .tbr_reader import TbrReader, TbrReadError
+from .text import placement
 from .theme_submissions import split_lines
 
 logger = logging.getLogger("bh2.tbr")
@@ -116,6 +119,11 @@ async def _pin(message: discord.Message) -> None:
         logger.warning("Could not pin message %s", message.id, exc_info=True)
 
 
+def welcome_text(service: TbrService) -> str:
+    """The built-in welcome, used while no message has been chosen."""
+    return t("tbr.welcome", emoji=t("tbr.tracking_emoji"), days=service.join_days)
+
+
 async def welcome_thread(thread: discord.Thread, service: TbrService) -> None:
     """Post and pin the welcome message in a new member thread.
 
@@ -131,11 +139,7 @@ async def welcome_thread(thread: discord.Thread, service: TbrService) -> None:
         return
     try:
         message = await thread.send(
-            t(
-                "tbr.welcome",
-                emoji=t("tbr.tracking_emoji"),
-                days=service.join_days,
-            )
+            welcome_text(service)
         )
     except discord.HTTPException:
         logger.warning("Could not welcome TBR thread %s", thread.id, exc_info=True)
@@ -345,10 +349,11 @@ async def handle_edited_message(
             )
 
 
-def _heading(key: str, month: str, emoji: str | None) -> str:
+def _heading(key: str, month: str, emoji: str | None, emoji2: str | None) -> str:
     # A heading in the description, because custom emojis do not render in
     # embed titles.
-    return t(key, month=month_label(month), emoji=emoji or t("tbr.default_emoji"))
+    first = emoji or t("tbr.default_emoji")
+    return t(key, month=month_label(month), emoji=first, emoji2=emoji2 or first)
 
 
 def _titled_embeds(
@@ -370,6 +375,7 @@ def roster_embeds(
     month: str,
     entries: list[TbrEntry],
     emoji: str | None = None,
+    emoji2: str | None = None,
 ) -> list[discord.Embed]:
     lines = [
         t(
@@ -383,7 +389,9 @@ def roster_embeds(
     if len(blocks) > ROSTER_MAX_EMBEDS:
         blocks = blocks[:ROSTER_MAX_EMBEDS]
         blocks[-1] += "\n" + t("tbr.roster.truncated")
-    return _titled_embeds(client, _heading("tbr.roster.title", month, emoji), blocks)
+    return _titled_embeds(
+        client, _heading("tbr.roster.title", month, emoji, emoji2), blocks
+    )
 
 
 async def refresh_roster(
@@ -397,7 +405,7 @@ async def refresh_roster(
     entries = await service.entries(month)
     if not entries and row.roster_message_id is None:
         return
-    embeds = roster_embeds(service.client, month, entries, row.emoji)
+    embeds = roster_embeds(service.client, month, entries, row.emoji, row.emoji2)
     view = service.roster_view() if service.roster_view else None
     try:
         if row.roster_message_id is not None:
@@ -554,49 +562,91 @@ async def preview(
     return readings
 
 
-def ranked_lines(results: list[tuple[int, Tally, int]]) -> list[str]:
-    """Leaderboard rows from ``(user_id, tally, xp)``, best completion first.
-
-    Ties share a place.
-    """
-    ordered = sorted(
-        results, key=lambda item: (-item[1].score, -item[1].points, item[0])
+def _xp_line(standing: Standing) -> str:
+    """The level progress a result bought, worded like the XP leaderboard."""
+    change = standing.change
+    start = change.old_total_xp - level_service.total_xp_for_level(change.old_level)
+    end = change.new_total_xp - level_service.total_xp_for_level(change.new_level)
+    needed = level_service.xp_increment_to_reach_level(change.new_level)
+    if standing.frozen:
+        return t(
+            "tbr.leaderboard.frozen",
+            frozen=t("level.frozen"),
+            xp=standing.xp,
+            l=change.old_level,
+            n=start,
+            needed=needed,
+        )
+    if change.old_level == change.new_level:
+        return t(
+            "level.xp.leaderboard.weekly_details_progress",
+            l=change.old_level,
+            xp=standing.xp,
+            n1=start,
+            n2=end,
+            needed=needed,
+        )
+    return t(
+        "level.xp.leaderboard.weekly_details_levels",
+        xp=standing.xp,
+        l1=change.old_level,
+        l2=change.new_level,
+        n1=start,
+        n2=end,
+        needed=needed,
     )
-    lines: list[str] = []
+
+
+def ranked_entries(standings: list[Standing]) -> list[str]:
+    """Leaderboard blocks, best completion first; ties share a place."""
+    ordered = sorted(
+        standings,
+        key=lambda item: (-item.tally.score, -item.tally.points, item.user_id),
+    )
+    blocks: list[str] = []
     place = 0
     previous: tuple[float, float] | None = None
-    for index, (user_id, tally, xp) in enumerate(ordered, start=1):
+    for index, standing in enumerate(ordered):
+        tally = standing.tally
         key = (tally.score, tally.points)
         if key != previous:
             place, previous = index, key
-        lines.append(
-            t(
-                "tbr.leaderboard.line",
-                place=place,
-                user=f"<@{user_id}>",
-                percent=round(tally.score * 100),
-                read=tally.read,
-                dnf=tally.dnf,
-                books=tally.books,
-                xp=xp,
+        blocks.append(
+            "\n".join(
+                (
+                    t(
+                        "level.xp.leaderboard.entry",
+                        place=placement(place),
+                        mention=f"<@{standing.user_id}>",
+                    ),
+                    t(
+                        "tbr.leaderboard.completion",
+                        percent=round(tally.score * 100),
+                        read=tally.read,
+                        dnf=tally.dnf,
+                        books=tally.books,
+                    ),
+                    _xp_line(standing),
+                )
             )
         )
-    return lines
+    return blocks
 
 
 def leaderboard_embeds(
     client: discord.Client,
     month: str,
-    results: list[tuple[int, Tally, int]],
+    standings: list[Standing],
     *,
     max_xp: int,
     emoji: str | None = None,
+    emoji2: str | None = None,
 ) -> list[discord.Embed]:
-    blocks = split_lines(ranked_lines(results), RESULT_EMBED_LIMIT)
+    blocks = split_lines(ranked_entries(standings), RESULT_EMBED_LIMIT)
     if blocks:
         blocks[0] = t("tbr.leaderboard.intro", xp=max_xp) + "\n\n" + blocks[0]
     return _titled_embeds(
-        client, _heading("tbr.leaderboard.title", month, emoji), blocks
+        client, _heading("tbr.leaderboard.title", month, emoji, emoji2), blocks
     )
 
 
@@ -687,14 +737,16 @@ async def run_tally(
                 )
                 level_ups.append((member, change.new_level))
 
-        results = [
-            (entry.user_id, tally_of(entry), entry.xp or 0)
-            for entry in await service.entries(month)
-        ]
+        results = [standing_of(entry) for entry in await service.entries(month)]
         if results:
             try:
                 for embed in leaderboard_embeds(
-                    client, month, results, max_xp=service.max_xp, emoji=row.emoji
+                    client,
+                    month,
+                    results,
+                    max_xp=service.max_xp,
+                    emoji=row.emoji,
+                    emoji2=row.emoji2,
                 ):
                     await masterpost.send(embed=embed)
             except discord.HTTPException:

@@ -18,10 +18,16 @@ from bot.services import tbr as tbr_service
 from bot.services import tbr_events, tbr_reader
 from bot.services.level import LevelChangeResult
 from bot.services.members import MemberLookup
+from bot.services.text import placement
+from bot.texts import t
 
 
 def books(*statuses: str) -> list[tbr_service.Book]:
     return [tbr_service.Book(f"b{i}", status) for i, status in enumerate(statuses)]
+
+
+def standing(user_id, tally, xp, *, total=0, frozen=False):
+    return tbr_service.Standing(user_id, tally, xp, total, frozen)
 
 
 class HeadingTests(unittest.TestCase):
@@ -99,13 +105,27 @@ class ScoreTests(unittest.TestCase):
     def test_ties_share_a_place(self) -> None:
         full = tbr_service.tally_books(books("read"))
         none = tbr_service.tally_books(books("tbr"))
-        lines = tbr_events.ranked_lines(
-            [(1, none, 0), (2, full, 500), (3, full, 500)]
+        lines = tbr_events.ranked_entries(
+            [standing(1, none, 0), standing(2, full, 500), standing(3, full, 500)]
         )
-        self.assertIn("**1.** <@2>", lines[0])
-        self.assertIn("**1.** <@3>", lines[1])
-        self.assertIn("**3.** <@1>", lines[2])
+        first, third = placement(0), placement(2)
+        self.assertIn(f"{first} <@2>", lines[0])
+        self.assertIn(f"{first} <@3>", lines[1])
+        self.assertIn(f"{third} <@1>", lines[2])
         self.assertIn("0%", lines[2])
+
+    def test_shows_the_level_progress_earned(self) -> None:
+        full = tbr_service.tally_books(books("read"))
+        [block] = tbr_events.ranked_entries([standing(1, full, 500)])
+        self.assertIn("**`500` XP** (Level `0` → `2`", block)
+
+    def test_frozen_xp_is_struck_out_and_not_applied(self) -> None:
+        full = tbr_service.tally_books(books("read"))
+        result = standing(1, full, 500, frozen=True)
+        self.assertEqual(result.change.new_total_xp, result.change.old_total_xp)
+        [block] = tbr_events.ranked_entries([result])
+        self.assertIn("~~**`500` XP**~~", block)
+        self.assertIn(t("level.frozen"), block)
 
 
 class ReaderTests(unittest.TestCase):
@@ -151,7 +171,11 @@ class _FakeService(tbr_service.TbrService):
     def __init__(self, entries) -> None:
         super().__init__(guild_id=1)
         self.row = SimpleNamespace(
-            state="open", month="2026-12", roster_message_id=99, emoji=None
+            state="open",
+            month="2026-12",
+            roster_message_id=99,
+            emoji=None,
+            emoji2=None,
         )
         self.rows = {entry.id: entry for entry in entries}
         self.payments: list[int] = []
@@ -182,6 +206,7 @@ class _FakeService(tbr_service.TbrService):
             return None
         entry.paid = True
         entry.xp = 500
+        entry.total_before, entry.xp_frozen = 0, False
         self.payments.append(entry_id)
         return LevelChangeResult(1, 1, 0, 0)
 
@@ -361,17 +386,21 @@ class MasterpostEmbedTests(unittest.TestCase):
             embed.description,
             "## X December 2026 TBR participants X\n- **<@5>:** <#6>",
         )
+        [embed] = tbr_events.roster_embeds(self.client, "2026-12", [], "X", "Y")
+        self.assertTrue(
+            embed.description.startswith("## X December 2026 TBR participants Y")
+        )
 
     def test_results_use_the_emoji_and_maximum_xp(self) -> None:
         full = tbr_service.tally_books(books("read"))
         [embed] = tbr_events.leaderboard_embeds(
-            self.client, "2026-12", [(5, full, 800)], max_xp=800, emoji="X"
+            self.client, "2026-12", [standing(5, full, 800)], max_xp=800, emoji="X"
         )
         self.assertTrue(
             embed.description.startswith("## X December 2026 TBR results X")
         )
         self.assertIn("800 XP", embed.description)
-        self.assertIn("+800 XP", embed.description)
+        self.assertIn("**`800` XP**", embed.description)
 
 
 class CommandTreeTests(unittest.TestCase):

@@ -1121,6 +1121,8 @@ class TbrMonth(Base):
     )
     # Decorates the month's titles in the masterpost; a default while unset.
     emoji: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Closes the titles when it differs from ``emoji``.
+    emoji2: Mapped[str | None] = mapped_column(String(100), nullable=True)
     reminder_sent: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"
     )
@@ -1145,6 +1147,12 @@ class TbrEntry(Base):
     read_books: Mapped[int | None] = mapped_column(Integer, nullable=True)
     dnf_books: Mapped[int | None] = mapped_column(Integer, nullable=True)
     xp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The member's total XP just before the payout, and whether their XP was
+    # frozen then (``xp`` is what they missed out on).
+    total_before: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    xp_frozen: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
     # Whether the owner was told the list is currently over the length limit.
     length_warned: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"

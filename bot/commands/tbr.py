@@ -20,6 +20,8 @@ from ..services.tbr import (
     STATE_DONE,
     TbrService,
     parse_month,
+    standing_of,
+    tally_time,
 )
 from ..services.tbr_events import (
     MESSAGE_LIMIT,
@@ -28,11 +30,14 @@ from ..services.tbr_events import (
     month_label,
     fetch_thread,
     preview,
+    reminder_messages,
+    roster_embeds,
     remove_tracking,
     retry_failed,
     roster_month,
     set_tracking,
     update_roster,
+    welcome_text,
 )
 from ..services.theme_submissions import split_lines
 from ..texts import t
@@ -250,19 +255,27 @@ async def set_welcome(interaction: discord.Interaction, message: str) -> None:
 
 @emoji_group.command(name="set", description=t("tbr.emoji.set.description"))
 @app_commands.describe(
-    emoji=t("tbr.emoji.set.param_emoji"), month=t("tbr.entry.param_month")
+    emoji=t("tbr.emoji.set.param_emoji"),
+    emoji2=t("tbr.emoji.set.param_emoji2"),
+    month=t("tbr.entry.param_month"),
 )
 async def set_emoji(
-    interaction: discord.Interaction, emoji: str, month: str | None = None
+    interaction: discord.Interaction,
+    emoji: str,
+    emoji2: str | None = None,
+    month: str | None = None,
 ) -> None:
     if not await require_admin(interaction):
         return
     raw: str | None = emoji.strip()
+    raw2 = (emoji2 or "").strip() or None
     if raw.lower() == CLEAR:
-        raw = None
+        raw = raw2 = None
     else:
         try:
             parse_emoji(raw)
+            if raw2 is not None:
+                parse_emoji(raw2)
         except ValueError:
             await _reply(interaction, "tbr.emoji.set.invalid")
             return
@@ -271,13 +284,14 @@ async def set_emoji(
         return
     service = _service(interaction)
     await interaction.response.defer(ephemeral=True, thinking=True)
-    await service.update_month(target_month, emoji=raw)
+    await service.update_month(target_month, emoji=raw, emoji2=raw2)
     await update_roster(interaction.guild, service, target_month)
     await _reply(
         interaction,
         "tbr.emoji.set.success",
         month=month_label(target_month),
         emoji=raw or t("tbr.default_emoji"),
+        emoji2=raw2 or raw or t("tbr.default_emoji"),
     )
 
 
@@ -450,37 +464,101 @@ async def list_entries(
     )
 
 
-@tbr_group.command(name="dryrun", description=t("tbr.dryrun.description"))
-@app_commands.describe(month=t("tbr.entry.param_month"))
-async def dryrun(interaction: discord.Interaction, month: str | None = None) -> None:
-    if not await require_admin(interaction):
-        return
-    target_month = await _month_argument(interaction, month)
-    if target_month is None:
-        return
+def _inert(view: discord.ui.View) -> discord.ui.View:
+    """The buttons as members will see them, unclickable in a preview."""
+    for child in view.children:
+        child.disabled = True
+    return view
+
+
+async def _preview_participants(interaction: discord.Interaction, month: str) -> None:
     bot = bot_of(interaction)
-    await interaction.response.defer(ephemeral=True, thinking=True)
-    readings = await preview(interaction.guild, bot.tbr, bot.tbr_reader, target_month)
-    if not readings:
-        await _reply(
-            interaction, "tbr.entry.list.empty", month=month_label(target_month)
-        )
+    row = await bot.tbr.month(month)
+    embeds = roster_embeds(
+        bot,
+        month,
+        await bot.tbr.entries(month),
+        row.emoji if row else None,
+        row.emoji2 if row else None,
+    )
+    await interaction.followup.send(
+        embeds=embeds, view=_inert(TbrRosterView()), ephemeral=True
+    )
+
+
+async def _preview_reminder(interaction: discord.Interaction, month: str) -> None:
+    service = _service(interaction)
+    entries = await service.entries(month)
+    if not service.masterpost_thread_id:
+        await _reply(interaction, "tbr.errors.not_configured")
         return
-    results = [
-        (r.entry.user_id, r.tally, r.tally.xp(bot.tbr.max_xp))
+    if not entries:
+        await _reply(interaction, "tbr.entry.list.empty", month=month_label(month))
+        return
+    row = await service.month(month)
+    link = jump_url(
+        interaction.guild_id,
+        service.masterpost_thread_id,
+        row.roster_message_id if row else None,
+    )
+    for content in reminder_messages(
+        [entry.user_id for entry in entries], link=link, when=tally_time(month)
+    ):
+        await interaction.followup.send(
+            content,
+            allowed_mentions=discord.AllowedMentions.none(),
+            ephemeral=True,
+        )
+
+
+async def _preview_welcome(interaction: discord.Interaction, month: str) -> None:
+    service = _service(interaction)
+    source = await fetch_source_message(
+        interaction.client,
+        service.welcome_channel_id or 0,
+        service.welcome_message_id or 0,
+    )
+    payload = reference_payload(source) if source is not None else None
+    if payload is None:
+        payload = {"content": welcome_text(service)}
+    await interaction.followup.send(
+        **{key: value for key, value in payload.items() if value is not None},
+        allowed_mentions=discord.AllowedMentions.none(),
+        ephemeral=True,
+    )
+
+
+async def _preview_long_list(interaction: discord.Interaction, month: str) -> None:
+    await interaction.followup.send(
+        t("tbr.long_list", limit=_service(interaction).char_limit),
+        view=_inert(TbrDismissView()),
+        ephemeral=True,
+    )
+
+
+async def _preview_results(interaction: discord.Interaction, month: str) -> None:
+    bot = bot_of(interaction)
+    readings = await preview(interaction.guild, bot.tbr, bot.tbr_reader, month)
+    if not readings:
+        await _reply(interaction, "tbr.entry.list.empty", month=month_label(month))
+        return
+    standings = [
+        standing_of(r.entry)
+        if r.entry.paid
+        else await bot.tbr.projected_standing(r.entry.user_id, r.tally)
         for r in readings
         if r.tally is not None
     ]
-    row = await bot.tbr.month(target_month)
-    # Ephemeral followups only: a dry run must not show anything to members.
+    row = await bot.tbr.month(month)
     # Each embed is sent on its own, exactly as the tally posts them.
-    if results:
+    if standings:
         for embed in leaderboard_embeds(
             bot,
-            target_month,
-            results,
+            month,
+            standings,
             max_xp=bot.tbr.max_xp,
             emoji=row.emoji if row else None,
+            emoji2=row.emoji2 if row else None,
         ):
             await interaction.followup.send(embed=embed, ephemeral=True)
     else:
@@ -492,3 +570,37 @@ async def dryrun(interaction: discord.Interaction, month: str | None = None) -> 
     ]
     for block in split_lines(failures, MESSAGE_LIMIT):
         await interaction.followup.send(block, ephemeral=True)
+
+
+PREVIEWS = {
+    "results": _preview_results,
+    "participants": _preview_participants,
+    "reminder": _preview_reminder,
+    "welcome": _preview_welcome,
+    "long_list": _preview_long_list,
+}
+
+
+@tbr_group.command(name="dryrun", description=t("tbr.dryrun.description"))
+@app_commands.describe(
+    message=t("tbr.dryrun.param_message"), month=t("tbr.entry.param_month")
+)
+@app_commands.choices(
+    message=[
+        app_commands.Choice(name=t(f"tbr.dryrun.choices.{key}"), value=key)
+        for key in PREVIEWS
+    ]
+)
+async def dryrun(
+    interaction: discord.Interaction,
+    message: str = "results",
+    month: str | None = None,
+) -> None:
+    if not await require_admin(interaction):
+        return
+    target_month = await _month_argument(interaction, month)
+    if target_month is None:
+        return
+    # Ephemeral followups only: a dry run must not show anything to members.
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await PREVIEWS[message](interaction, target_month)

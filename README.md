@@ -706,7 +706,9 @@ that redraws it. The list is deleted when the month's results are posted. Two da
 the end of the month the bot pings the participants there. At the daily reset on
 the 1st the chatbot's utility model reads every list: a finished book is worth 1
 point, a DNF 0.5, anything else 0. Members earn the maximum XP (`/tbr xp set`, default 500) times the share of points
-and a leaderboard of everyone is posted in the masterpost. If a list cannot be
+and a leaderboard of everyone, laid out like the XP leaderboard with the level
+progress earned, is posted in the masterpost. Members whose XP is frozen receive
+nothing; their XP is shown struck out with an ice cube. If a list cannot be
 read (model down or chatbot off) nobody is paid yet; the updates channel gets an
 alert with a Retry button. Members who leave, or whose thread is deleted, are
 dropped from unfinished months.
@@ -715,7 +717,7 @@ dropped from unfinished months.
 /tbr channel set forum:
 /tbr masterpost set thread:
 /tbr welcome set message:
-/tbr emoji set emoji: [month:]
+/tbr emoji set emoji: [emoji2:] [month:]
 /tbr xp set amount:
 /tbr window set days:
 /tbr limit set characters:
@@ -723,13 +725,14 @@ dropped from unfinished months.
 /tbr entry set member: message: [month:]
 /tbr entry remove member: [month:]
 /tbr entry list [month:]
-/tbr dryrun [month:]
+/tbr dryrun [message:] [month:]
 ```
 **Permissions:** 🔒 Admin
 
 `entry set` tracks a specific message (for example after a mistyped heading),
-`dryrun` shows you, privately, the results post exactly as the tally would publish
-it (plus any list that could not be read), without paying or posting, and `limit` sets
+`dryrun` privately previews a message as it would be posted (`message`: the
+results (default, with any list that could not be read), participant list,
+reminder, welcome or long list warning), without paying, pinging or posting, and `limit` sets
 the list length above which the owner is warned it may be cut off (default
 3000 characters). `month` is a month name or `YYYY-MM`.
 

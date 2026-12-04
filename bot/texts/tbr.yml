@@ -16,7 +16,7 @@ tbr:
     emoji: "✅"
     not_owner: "Only the owner of this thread can dismiss that."
   roster:
-    title: "## %{emoji} %{month} TBR participants %{emoji}"
+    title: "## %{emoji} %{month} TBR participants %{emoji2}"
     line: "- **%{user}:** %{thread}"
     refresh_emoji: "🔄"
     closed: "This participant list can no longer be refreshed."
@@ -26,9 +26,10 @@ tbr:
     A gentle reminder to check your TBR threads and bring your lists up to date: [participants](%{link}).
     Results are tallied %{relative}, on %{time}.
   leaderboard:
-    title: "## %{emoji} %{month} TBR results %{emoji}"
+    title: "## %{emoji} %{month} TBR results %{emoji2}"
     intro: "Finishing the whole list is worth %{xp} XP. Well done for trying!"
-    line: "**%{place}.** %{user}: %{percent}% (%{read} read, %{dnf} DNF, %{books} listed), +%{xp} XP"
+    completion: "> **%{percent}%** completed (%{read} read, %{dnf} DNF, %{books} listed)"
+    frozen: "> %{frozen}~~**`%{xp}` XP**~~ (Level `%{l}`, `%{n}`/`%{needed}` XP)"
   failure:
     title: "TBR tally failed: %{month}"
     description: "Some lists could not be read, so nobody has been paid yet. Fix the problem, then press Retry."
@@ -71,8 +72,9 @@ tbr:
     group_description: "The month's decoration"
     set:
       description: "Set the emoji around a month's titles in the masterpost"
-      param_emoji: "An emoji, or 'none' for the default"
-      success: "%{month} is now decorated with %{emoji}."
+      param_emoji: "Emoji before the title, or 'none' for the default"
+      param_emoji2: "Emoji after the title (defaults to the first one)"
+      success: "%{month} titles are now decorated: %{emoji} ... %{emoji2}"
       invalid: "That isn't an emoji I can use."
   xp:
     group_description: "TBR rewards"
@@ -127,6 +129,13 @@ tbr:
       line: "%{user}: [list](%{link})"
       empty: "Nobody has a tracked list for %{month}."
   dryrun:
-    description: "Read the lists and show the results without paying or posting"
+    description: "Privately preview a TBR message without paying or posting anything"
+    param_message: "Which message to preview (default: results)"
+    choices:
+      results: "Month-end results"
+      participants: "Participant list"
+      reminder: "Reminder before month end"
+      welcome: "New thread welcome"
+      long_list: "Long list warning"
     empty: "No list could be read, so nothing would be posted."
     failed: "%{user}: not read (%{error})"

@@ -123,7 +123,7 @@ Implemented features:
   list per month (per-month title emoji, refresh button, deleted once results
   are posted) in the masterpost thread, pings participants 2 days before the
   tally, and at the daily reset on the 1st has the utility model extract each
-  list (read = 1, DNF = 0.5; XP = configurable maximum (default 500) x share), pays XP once per entry and posts
+  list (read = 1, DNF = 0.5; XP = configurable maximum (default 500) x share, none for XP-frozen members), pays XP once per entry and posts
   the leaderboard. Any unreadable list holds all payouts and alerts the updates
   channel with a Retry button. `/tbr` is admin-only (channel, masterpost,
   welcome, emoji, xp, window, limit, view, entry set/remove/list, dryrun). The bot is single-server,
