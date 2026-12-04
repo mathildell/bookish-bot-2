@@ -42,7 +42,7 @@ from .theme_submissions import split_lines
 logger = logging.getLogger("bh2.tbr")
 
 MESSAGE_LIMIT = 2000
-ROSTER_EMBED_LIMIT = 2500
+ROSTER_EMBED_LIMIT = 2750
 RESULT_EMBED_LIMIT = 3500
 ROSTER_MAX_EMBEDS = 2
 ARCHIVED_SCAN_LIMIT = 100
@@ -372,6 +372,7 @@ def _titled_embeds(
 
 def roster_embeds(
     client: discord.Client,
+    guild_id: int,
     month: str,
     entries: list[TbrEntry],
     emoji: str | None = None,
@@ -381,7 +382,7 @@ def roster_embeds(
         t(
             "tbr.roster.line",
             user=f"<@{entry.user_id}>",
-            thread=f"<#{entry.thread_id}>",
+            link=jump_url(guild_id, entry.thread_id, entry.message_id),
         )
         for entry in entries
     ] or [t("tbr.roster.empty")]
@@ -405,7 +406,9 @@ async def refresh_roster(
     entries = await service.entries(month)
     if not entries and row.roster_message_id is None:
         return
-    embeds = roster_embeds(service.client, month, entries, row.emoji, row.emoji2)
+    embeds = roster_embeds(
+        service.client, guild.id, month, entries, row.emoji, row.emoji2
+    )
     view = service.roster_view() if service.roster_view else None
     try:
         if row.roster_message_id is not None:

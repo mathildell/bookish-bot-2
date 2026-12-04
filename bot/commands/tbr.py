@@ -476,6 +476,7 @@ async def _preview_participants(interaction: discord.Interaction, month: str) ->
     row = await bot.tbr.month(month)
     embeds = roster_embeds(
         bot,
+        interaction.guild_id,
         month,
         await bot.tbr.entries(month),
         row.emoji if row else None,

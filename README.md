@@ -702,7 +702,7 @@ also carries a ⚠️ reaction, removed once an edit brings it back under.
 
 The masterpost thread holds a pinned participant list per month, titled with
 the month's emoji (`/tbr emoji set`, 📚 while unset) and carrying a 🔄 button
-that redraws it. The list is deleted when the month's results are posted. Two days before
+that redraws it. Each participant's entry links to their tracked list message. The list is deleted when the month's results are posted. Two days before
 the end of the month the bot pings the participants there. At the daily reset on
 the 1st the chatbot's utility model reads every list: a finished book is worth 1
 point, a DNF 0.5, anything else 0. Members earn the maximum XP (`/tbr xp set`, default 500) times the share of points

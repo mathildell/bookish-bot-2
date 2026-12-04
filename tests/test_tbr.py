@@ -380,13 +380,14 @@ class MasterpostEmbedTests(unittest.TestCase):
     client = SimpleNamespace(default_embed_color=None, transparent_embed_image=None)
 
     def test_participant_list(self) -> None:
-        entry = SimpleNamespace(user_id=5, thread_id=6)
-        [embed] = tbr_events.roster_embeds(self.client, "2026-12", [entry], "X")
+        entry = SimpleNamespace(user_id=5, thread_id=6, message_id=7)
+        [embed] = tbr_events.roster_embeds(self.client, 1, "2026-12", [entry], "X")
         self.assertEqual(
             embed.description,
-            "## X December 2026 TBR participants X\n- **<@5>:** <#6>",
+            "## X December 2026 TBR participants X\n"
+            "- **<@5>:** [View TBR list](https://discord.com/channels/1/6/7)",
         )
-        [embed] = tbr_events.roster_embeds(self.client, "2026-12", [], "X", "Y")
+        [embed] = tbr_events.roster_embeds(self.client, 1, "2026-12", [], "X", "Y")
         self.assertTrue(
             embed.description.startswith("## X December 2026 TBR participants Y")
         )

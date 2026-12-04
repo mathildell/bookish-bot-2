@@ -17,7 +17,7 @@ tbr:
     not_owner: "Only the owner of this thread can dismiss that."
   roster:
     title: "## %{emoji} %{month} TBR participants %{emoji2}"
-    line: "- **%{user}:** %{thread}"
+    line: "- **%{user}:** [View TBR list](%{link})"
     refresh_emoji: "🔄"
     closed: "This participant list can no longer be refreshed."
     empty: "Nobody is taking part yet."
