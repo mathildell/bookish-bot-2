@@ -9,12 +9,19 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..texts import t
 from .chat import ChatError, ChatService
 from .settings import BotSettingsService
-from .tbr import STATUS_TBR, STATUSES, Book, shorten_emojis
+from .tbr import (
+    STATUS_DNF,
+    STATUS_READ,
+    STATUS_TBR,
+    STATUSES,
+    Book,
+    shorten_emojis,
+)
 
 REPLY_MAX_TOKENS = 2000
 # Long lists take minutes on a CPU-only server, and nobody is waiting on them.
@@ -42,6 +49,12 @@ _STATUS_WORDS = {
     "reading": re.compile(r"\b(?:reading|current\w*|in progress|started)\b"),
     "tbr": re.compile(r"\b(?:tbr|not (?:yet )?(?:read|started)|to read|unread)\b"),
 }
+
+
+# Star emojis, as characters or as shortened custom emoji names.
+_STAR_RE = re.compile(
+    "[\u2b50\u2605\U0001f31f]|:\\d*star(?:s?\\d*|_?full|_?half):", re.IGNORECASE
+)
 
 
 class TbrReadError(Exception):
@@ -169,6 +182,39 @@ def parse_books(reply: str) -> list[Book]:
     return books
 
 
+def _title_key(text: str) -> str:
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def _is_rated(line: str) -> bool:
+    """Whether stars follow the line's text; leading ones are mere bullets."""
+    text = _EMOJI_NAME_RE.sub(lambda match: " " * len(match[0]), line)
+    start = next((i for i, char in enumerate(text) if char.isalnum()), None)
+    return start is not None and bool(_STAR_RE.search(line, start))
+
+
+def apply_ratings(books: Sequence[Book], content: str) -> list[Book]:
+    """Count star-rated books as read, whatever the model made of them.
+
+    Only a finished book gets a rating, yet small models often call rated
+    books unfinished. A DNF may be rated too and stays a DNF.
+    """
+    lines = content.splitlines()
+    rated = []
+    for book in books:
+        key = _title_key(book.title)
+        index = next(
+            (i for i, line in enumerate(lines) if key and key in _title_key(line)),
+            None,
+        )
+        if index is not None:
+            line, lines[index] = lines[index], ""
+            if book.status != STATUS_DNF and _is_rated(line):
+                book = replace(book, status=STATUS_READ)
+        rated.append(book)
+    return rated
+
+
 def legend_text(pairs: Sequence[dict]) -> str:
     return ", ".join(
         f"{shorten_emojis(pair['symbol'])} = {pair['status']}" for pair in pairs
@@ -187,10 +233,13 @@ class TbrReader:
         prompt = t("tbr.reader.prompt")
         if hints:
             prompt += "\n" + t("tbr.reader.hints", legend=legend_text(hints))
-        reply = await self._complete(
-            prompt, model_view(content), REPLY_MAX_TOKENS
-        )
-        return parse_books(reply)
+        view = model_view(content)
+        reply = await self._complete(prompt, view, REPLY_MAX_TOKENS)
+        books = parse_books(reply)
+        # An older note may give stars a meaning of the member's own.
+        if any(_STAR_RE.search(shorten_emojis(hint["symbol"])) for hint in hints):
+            return books
+        return apply_ratings(books, view)
 
     async def read_legend(self, content: str) -> Legend:
         content = model_view(content)

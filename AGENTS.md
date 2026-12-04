@@ -119,14 +119,14 @@ Implemented features:
   is edited over the length limit and keeps a warning reaction on it until it
   fits again,
   welcomes new threads (reposting the
-  `/tbr welcome set` message like the buddy-read reference, else built-in text), reacts to the tracked list (emoji set with `/tbr tracking set`), keeps a pinned participant
-  list per month (per-month title emoji, refresh button, deleted once results
+  `/tbr welcome set` message like the buddy-read reference, else built-in text), reacts to the tracked list (emoji set with `/tbr emoji set`), keeps a pinned participant
+  list per month (per-month title emoji, redrawn on changes and hourly, deleted once results
   are posted) in the masterpost thread, pings participants 2 days before the
   tally, and at the daily reset on the 1st has the utility model extract each
-  list, hinted by the legend saved from the member's first thread post (re-read only after relevant edits) (read = 1, DNF = 0.5; XP = configurable maximum (default 500) x share, none for XP-frozen members), pays XP once per entry and posts
+  list, hinted by the legend saved from the member's first thread post (re-read only after relevant edits) (read = 1, DNF = 0.5; XP = 1000 for taking part plus configurable maximum (default 500) x share, none for XP-frozen members), pays XP once per entry and posts
   the leaderboard. Any unreadable list holds all payouts and alerts the updates
   channel with a Retry button. `/tbr` is admin-only (channel, masterpost,
-  welcome, emoji, tracking, xp, window, limit, view, entry set/remove/list, dryrun). The bot is single-server,
+  welcome, emoji, xp, window, limit, view, planning set/remove/list, dryrun). The bot is single-server,
   so the TBR tables have no guild column.
 - **Ping** — `/ping` replies with a friendly note and the bot's latency.
 

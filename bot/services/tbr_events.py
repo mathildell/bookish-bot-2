@@ -20,6 +20,7 @@ from .members import resolve_member_lookups
 from .reference import fetch_source_message, repost_and_pin
 from .reset import utcnow
 from .tbr import (
+    PARTICIPATION_XP,
     REMINDER_LEAD,
     STATE_DONE,
     STATE_FAILED,
@@ -454,30 +455,22 @@ async def refresh_roster(
     embeds = roster_embeds(
         service.client, guild.id, month, entries, row.emoji, row.emoji2
     )
-    view = service.roster_view() if service.roster_view else None
     try:
         if row.roster_message_id is not None:
             try:
+                # Lists posted by earlier versions still carry a button.
                 await thread.get_partial_message(row.roster_message_id).edit(
-                    embeds=embeds, view=view
+                    embeds=embeds, view=None
                 )
                 return
             except discord.NotFound:
                 pass
-        message = await thread.send(embeds=embeds, view=view)
+        message = await thread.send(embeds=embeds)
     except discord.HTTPException:
         logger.warning("Could not update the TBR participant list", exc_info=True)
         return
     await service.update_month(month, roster_message_id=message.id)
     await _pin(message)
-
-
-async def roster_month(service: TbrService, message_id: int) -> str | None:
-    """The unfinished month whose participant list is ``message_id``."""
-    for row in await service.unfinished_months():
-        if row.roster_message_id == message_id:
-            return row.month
-    return None
 
 
 async def update_roster(
@@ -754,7 +747,8 @@ def leaderboard_embeds(
 ) -> list[discord.Embed]:
     blocks = split_lines(ranked_entries(standings), RESULT_EMBED_LIMIT)
     if blocks:
-        blocks[0] = t("tbr.leaderboard.intro", xp=max_xp) + "\n\n" + blocks[0]
+        intro = t("tbr.leaderboard.intro", participation=PARTICIPATION_XP, xp=max_xp)
+        blocks[0] = intro + "\n\n" + blocks[0]
     return _titled_embeds(
         client, _heading("tbr.leaderboard.title", month, emoji, emoji2), blocks
     )
@@ -828,6 +822,8 @@ async def run_tally(
                 if reading is not None and reading.error is not None:
                     failures.append(reading)
         if failures:
+            # Reading may have dropped or moved entries.
+            await refresh_roster(guild, service, month)
             await service.update_month(month, state=STATE_FAILED)
             await _alert_failure(client, guild, month, failures, retry_view)
             return False
@@ -898,6 +894,9 @@ async def run_due(
 ) -> None:
     """Send reminders and run tallies that have come due."""
     now = now or utcnow()
+    # Repairs participant lists that an earlier update failed to reach.
+    for row in await service.unfinished_months():
+        await update_roster(guild, service, row.month)
     for row in await service.unfinished_months():
         if row.state != STATE_OPEN:
             continue
@@ -930,10 +929,6 @@ async def catch_up(
     """Track lists and notice legend edits made while the bot was offline."""
     now = now or utcnow()
     await check_first_posts(guild, service)
-    # Brings participant lists up to date with how they are currently drawn.
-    for row in await service.unfinished_months():
-        if row.roster_message_id is not None:
-            await update_roster(guild, service, row.month)
     months = months_in_play(now)
     for thread in await _member_threads(guild, service):
         for month in months:

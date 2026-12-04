@@ -32,6 +32,8 @@ MIN_CHAR_LIMIT = 500
 MAX_CHAR_LIMIT = 20000
 REMINDER_LEAD = timedelta(days=2)
 DEFAULT_MAX_XP = 500
+# Paid to everyone taking part, on top of the share earned by completion.
+PARTICIPATION_XP = 1000
 MIN_MAX_XP = 1
 MAX_MAX_XP = 100000
 DNF_POINTS = 0.5
@@ -96,6 +98,11 @@ class Tally:
     def xp(self, max_xp: int) -> int:
         """The share of ``max_xp`` this completion earns."""
         return round(self.score * max_xp)
+
+
+def reward(tally: Tally, max_xp: int) -> int:
+    """Everything a list earns: taking part, plus completion."""
+    return PARTICIPATION_XP + tally.xp(max_xp)
 
 
 def tally_books(books: Sequence[Book]) -> Tally:
@@ -249,10 +256,8 @@ class TbrService:
         self.guild_id = guild_id
         # Used to style the embeds the bot posts on its own.
         self.client = client
-        # Build the buttons on the long-list warning and the participant list;
-        # set at startup.
+        # Builds the button on the long-list warning; set at startup.
         self.warning_view: Callable[[], discord.ui.View] | None = None
-        self.roster_view: Callable[[], discord.ui.View] | None = None
         self.forum_channel_id: int | None = None
         self.masterpost_thread_id: int | None = None
         self.join_days = DEFAULT_JOIN_DAYS
@@ -423,7 +428,7 @@ class TbrService:
             user_xp = await level_service.get_user_xp(
                 session, guild_id=self.guild_id, user_id=row.user_id
             )
-            row.xp = tally_of(row).xp(self.max_xp)
+            row.xp = reward(tally_of(row), self.max_xp)
             row.total_before = user_xp.total_xp if user_xp else 0
             row.xp_frozen = bool(user_xp and user_xp.xp_frozen)
             row.paid = True
@@ -510,7 +515,7 @@ class TbrService:
         return Standing(
             user_id=user_id,
             tally=tally,
-            xp=tally.xp(self.max_xp),
+            xp=reward(tally, self.max_xp),
             total_before=user_xp.total_xp if user_xp else 0,
             frozen=bool(user_xp and user_xp.xp_frozen),
         )

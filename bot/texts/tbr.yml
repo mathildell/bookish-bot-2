@@ -16,18 +16,16 @@ tbr:
     not_owner: "Only the owner of this thread can dismiss that."
   roster:
     title: "## %{emoji} %{month} participants %{emoji2}"
-    line: "- **%{user} -** [monthly planning](%{link})"
-    refresh_emoji: "🔄"
-    closed: "This participant list can no longer be refreshed."
+    line: "- **%{user} —** [monthly planning](%{link})"
     empty: "Nobody is taking part yet."
     truncated: "- and more..."
   reminder: |-
     Reminder to check your TBR threads and update your respective lists! Check out the [masterpost](%{link}) :clipboard: 
     Results will be tallied %{relative}, on %{time}.
   leaderboard:
-    title: "## %{emoji} %{month} TBR results %{emoji2}"
-    intro: "Thank you for participating this month! %{xp} XP. Well done for trying!"
-    completion: "> **%{percent}%** completed (%{read} read, %{dnf} DNF, %{books} listed)"
+    title: "## %{emoji} %{month} Leaderboard %{emoji2}"
+    intro: "Thank you for participating this month! <a:aBunnyHappyYay:1494163310826881244> Here are the base `%{participation}` XP for joining, plus the max `%{xp}` XP depending on your progress!"
+    completion: "> **%{percent}%** completed (%{read}/%{books} read, plus %{dnf} DNF)"
     frozen: "> %{frozen}~~**`%{xp}` XP**~~ (Level `%{l}`, `%{n}`/`%{needed}` XP)"
   failure:
     title: "TBR tally failed: %{month}"
@@ -78,19 +76,18 @@ tbr:
       param_thread: "The masterpost thread in the TBR forum"
       success: "The TBR masterpost is now %{thread}."
   emoji:
-    group_description: "The month's decoration"
+    group_description: "The TBR emojis"
     set:
-      description: "Set the emoji around a month's titles in the masterpost"
-      param_emoji: "Emoji before the title, or 'none' for the default"
-      param_emoji2: "Emoji after the title (defaults to the first one)"
-      success: "%{month} titles are now decorated: %{emoji} ... %{emoji2}"
-      invalid: "That isn't an emoji I can use."
-  tracking:
-    group_description: "The mark on tracked lists"
-    set:
-      description: "Set the emoji the bot reacts with on tracked lists"
-      param_emoji: "The emoji, or 'none' for the default"
-      success: "Tracked lists are now marked with %{emoji}."
+      description: "Set the tracking mark or the emojis of a month's participant post"
+      param_kind: "Which emoji to set"
+      param_emoji: "The emoji (before the title for participants), or 'none' for the default"
+      param_emoji2: "Participants only: emoji after the title (defaults to the first one)"
+      param_month: "Participants only: month name or YYYY-MM (default: this month)"
+      kinds:
+        tracking: "Mark on tracked lists"
+        participants: "Participant post titles"
+      participants_success: "%{month} titles are now decorated: %{emoji} ... %{emoji2}"
+      tracking_success: "Tracked lists are now marked with %{emoji}."
       partial: "I couldn't update the reaction on %{count} tracked list(s)."
       invalid: "That isn't an emoji I can use. Pick a standard emoji or one from this server."
   xp:
@@ -121,17 +118,17 @@ tbr:
   view:
     description: "Show the TBR settings"
     body: |-
-      Forum: %{forum}
-      Masterpost: %{masterpost}
-      Join window: 3 days before the 1st to %{days} day(s) after it
-      Long list warning: %{limit} characters
-      Maximum XP: %{xp}
-      Tracking emoji: %{tracking}
-      Welcome message: %{welcome}
+      **Forum:** %{forum}
+      **Masterpost:** %{masterpost}
+      **Join window:** 3 days before the 1st to %{days} day(s) after it
+      **Long list warning:** %{limit} characters
+      **Maximum XP:** %{xp} (plus %{participation} for taking part)
+      **Tracking emoji:** %{tracking}
+      **Welcome message:** %{welcome}
     unset: "not set"
     welcome_default: "built-in text"
-  entry:
-    group_description: "Tracked TBR lists"
+  planning:
+    group_description: "Members' tracked monthly plannings"
     param_member: "The member"
     param_month: "Month name or YYYY-MM (default: this month)"
     set:

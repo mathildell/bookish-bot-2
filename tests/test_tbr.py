@@ -173,6 +173,51 @@ class ModelRequestTests(unittest.TestCase):
         self.assertEqual(call.kwargs["timeout"], tbr_reader.READ_TIMEOUT_SECONDS)
 
 
+class RatingTests(unittest.TestCase):
+    def _statuses(self, content: str, *replies, hints=()) -> list[str]:
+        reply = json.dumps(
+            {"books": [{"title": t_, "status": s} for t_, s in replies]}
+        )
+        chat = SimpleNamespace(complete_json=AsyncMock(return_value=reply))
+        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
+        return [book.status for book in asyncio.run(reader.read(content, hints))]
+
+    def test_rated_books_are_read(self) -> None:
+        content = (
+            "# my december TBR\n\U0001f3aa book 1 by author\n"
+            "\U0001f921 book 2 by james \u2b50\u2b50\u2b50\n"
+            "book 3 <:star_full:1501773717578059807>\n"
+            "book 10 \u2b50\ufe0f"
+        )
+        self.assertEqual(
+            self._statuses(
+                content,
+                ("book 1 by author", "tbr"),
+                ("book 2 by james", "reading"),
+                ("book 3", "tbr"),
+                ("book 10", "reading"),
+            ),
+            ["tbr", "read", "read", "read"],
+        )
+
+    def test_rated_dnfs_and_star_bullets_are_left_alone(self) -> None:
+        self.assertEqual(
+            self._statuses(
+                "\u2b50 Dune\n:star: Emma\nUlysses \u2b50",
+                ("Dune", "tbr"),
+                ("Emma", "reading"),
+                ("Ulysses", "dnf"),
+            ),
+            ["tbr", "reading", "dnf"],
+        )
+
+    def test_a_members_own_meaning_for_stars_wins(self) -> None:
+        hints = [{"symbol": "\u2b50", "status": "tbr"}]
+        self.assertEqual(
+            self._statuses("Dune \u2b50", ("Dune", "tbr"), hints=hints), ["tbr"]
+        )
+
+
 class ReminderTests(unittest.TestCase):
     def test_single_message(self) -> None:
         messages = tbr_events.reminder_messages(
@@ -269,9 +314,12 @@ class TallyTests(unittest.TestCase):
             return [MemberLookup(None, absent=i in absent) for i in ids]
 
         alert = AsyncMock()
+        self.redraw = AsyncMock()
         with patch.object(
             tbr_events, "_open_masterpost", AsyncMock(return_value=masterpost)
         ), patch.object(tbr_events, "_read_entry", read), patch.object(
+            tbr_events, "refresh_roster", self.redraw
+        ), patch.object(
             tbr_events, "resolve_member_lookups", lookups
         ), patch.object(tbr_events, "_alert_failure", alert), patch.object(
             tbr_events, "leaderboard_embeds", lambda *args, **kwargs: ["board"]
@@ -297,6 +345,7 @@ class TallyTests(unittest.TestCase):
         self.assertEqual(service.row.state, "failed")
         masterpost.send.assert_not_called()
         alert.assert_awaited_once()
+        self.redraw.assert_awaited_once()
 
     def test_pays_posts_and_closes_once(self) -> None:
         entries = [_entry(1), _entry(2)]
@@ -563,6 +612,48 @@ class LegendTests(unittest.TestCase):
         service.save_legend.assert_not_awaited()
 
 
+class RosterUpkeepTests(unittest.TestCase):
+    def test_the_hourly_run_redraws_unfinished_lists(self) -> None:
+        row = SimpleNamespace(month="2026-12", state="failed")
+        service = SimpleNamespace(unfinished_months=AsyncMock(return_value=[row]))
+        with patch.object(tbr_events, "update_roster", AsyncMock()) as redraw:
+            asyncio.run(tbr_events.run_due(None, None, service, None, None))
+        redraw.assert_awaited_once_with(None, service, "2026-12")
+
+
+class RewardTests(unittest.TestCase):
+    def test_everyone_gets_the_participation_xp_on_top(self) -> None:
+        self.assertEqual(tbr_service.reward(tbr_service.tally_books([]), 500), 1000)
+        half = tbr_service.tally_books(books("read", "tbr"))
+        self.assertEqual(tbr_service.reward(half, 500), 1250)
+
+
+class EmojiCommandTests(unittest.TestCase):
+    def _set(self, kind: str, emoji: str, emoji2: str | None = None):
+        interaction = SimpleNamespace(
+            response=SimpleNamespace(defer=AsyncMock())
+        )
+        with patch.object(
+            tbr_commands, "require_admin", AsyncMock(return_value=True)
+        ), patch.object(
+            tbr_commands, "_set_tracking_mark", AsyncMock()
+        ) as mark, patch.object(
+            tbr_commands, "_set_participants_emoji", AsyncMock()
+        ) as titles:
+            asyncio.run(
+                tbr_commands.set_emoji.callback(interaction, kind, emoji, emoji2)
+            )
+        return interaction, mark, titles
+
+    def test_the_kind_picks_what_changes(self) -> None:
+        interaction, mark, titles = self._set("tracking", "X", "Y")
+        mark.assert_awaited_once_with(interaction, "X")
+        titles.assert_not_awaited()
+        interaction, mark, titles = self._set("participants", "none", "Y")
+        titles.assert_awaited_once_with(interaction, None, "Y", None)
+        mark.assert_not_awaited()
+
+
 class MasterpostEmbedTests(unittest.TestCase):
     client = SimpleNamespace(default_embed_color=None, transparent_embed_image=None)
 
@@ -572,7 +663,7 @@ class MasterpostEmbedTests(unittest.TestCase):
         self.assertEqual(
             embed.description,
             "## X December 2026 participants X\n"
-            "- **<@5> -** [monthly planning](https://discord.com/channels/1/6/7)",
+            "- **<@5> \u2014** [monthly planning](https://discord.com/channels/1/6/7)",
         )
         [embed] = tbr_events.roster_embeds(self.client, 1, "2026-12", [], "X", "Y")
         self.assertTrue(
@@ -603,11 +694,10 @@ class CommandTreeTests(unittest.TestCase):
                 "masterpost",
                 "welcome",
                 "emoji",
-                "tracking",
                 "xp",
                 "window",
                 "limit",
-                "entry",
+                "planning",
                 "view",
                 "dryrun",
             },

@@ -76,7 +76,6 @@ from .commands.tickets import (
 from .commands.tbr import (
     TbrDismissView,
     TbrRetryView,
-    TbrRosterView,
     tbr_group,
 )
 from .commands.biweekly_theme import (
@@ -376,7 +375,6 @@ async def run() -> None:
     tbr = TbrService(int(config.guild_id), bot)
     tbr_reader = TbrReader(chat_service, bot_settings)
     tbr.warning_view = TbrDismissView
-    tbr.roster_view = TbrRosterView
     bot.tbr = tbr
     bot.tbr_reader = tbr_reader
     # Persistent button on the intro sticky message (works after restarts).
@@ -402,7 +400,6 @@ async def run() -> None:
     bot.add_view(ThemeSuggestView())
     bot.add_view(TbrRetryView())
     bot.add_view(TbrDismissView())
-    bot.add_view(TbrRosterView())
     bot.add_view(ThemeSuggestionReviewView())
     bot.add_view(RandomizeRerollFallbackView())
 

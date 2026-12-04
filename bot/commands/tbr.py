@@ -17,6 +17,7 @@ from ..services.tbr import (
     MIN_CHAR_LIMIT,
     MIN_JOIN_DAYS,
     MIN_MAX_XP,
+    PARTICIPATION_XP,
     STATE_DONE,
     TbrService,
     parse_month,
@@ -35,7 +36,6 @@ from ..services.tbr_events import (
     roster_embeds,
     remove_tracking,
     retry_failed,
-    roster_month,
     set_tracking,
     update_roster,
     welcome_text,
@@ -60,11 +60,6 @@ masterpost_group = app_commands.Group(
 emoji_group = app_commands.Group(
     name="emoji", description=t("tbr.emoji.group_description"), parent=tbr_group
 )
-tracking_group = app_commands.Group(
-    name="tracking",
-    description=t("tbr.tracking.group_description"),
-    parent=tbr_group,
-)
 xp_group = app_commands.Group(
     name="xp", description=t("tbr.xp.group_description"), parent=tbr_group
 )
@@ -79,8 +74,10 @@ welcome_group = app_commands.Group(
 limit_group = app_commands.Group(
     name="limit", description=t("tbr.limit.group_description"), parent=tbr_group
 )
-entry_group = app_commands.Group(
-    name="entry", description=t("tbr.entry.group_description"), parent=tbr_group
+planning_group = app_commands.Group(
+    name="planning",
+    description=t("tbr.planning.group_description"),
+    parent=tbr_group,
 )
 
 
@@ -182,29 +179,6 @@ class TbrDismissView(discord.ui.View):
             pass
 
 
-class TbrRosterView(discord.ui.View):
-    """The refresh button under a month's participant list."""
-
-    def __init__(self) -> None:
-        super().__init__(timeout=None)
-
-    @discord.ui.button(
-        emoji=t("tbr.roster.refresh_emoji"),
-        style=discord.ButtonStyle.secondary,
-        custom_id="tbr:refresh_roster",
-    )
-    async def refresh(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        service = _service(interaction)
-        month = await roster_month(service, interaction.message.id)
-        if month is None:
-            await _reply(interaction, "tbr.roster.closed")
-            return
-        await interaction.response.defer()
-        await update_roster(interaction.guild, service, month)
-
-
 @channel_group.command(name="set", description=t("tbr.channel.set.description"))
 @app_commands.describe(forum=t("tbr.channel.set.param_forum"))
 async def set_channel(
@@ -260,14 +234,80 @@ async def set_welcome(interaction: discord.Interaction, message: str) -> None:
     )
 
 
+EMOJI_TRACKING = "tracking"
+EMOJI_PARTICIPANTS = "participants"
+
+
+async def _usable_emoji(interaction: discord.Interaction, raw: str) -> bool:
+    """Whether ``raw`` is an emoji the bot can react with."""
+    try:
+        parsed = parse_emoji(raw)
+    except ValueError:
+        return False
+    return not isinstance(parsed, discord.PartialEmoji) or await can_use_emoji(
+        interaction, parsed
+    )
+
+
+async def _set_tracking_mark(
+    interaction: discord.Interaction, raw: str | None
+) -> None:
+    if raw is not None and not await _usable_emoji(interaction, raw):
+        await _reply(interaction, "tbr.emoji.set.invalid")
+        return
+    service = _service(interaction)
+    failed = await change_tracking_emoji(interaction.guild, service, raw)
+    await _reply(
+        interaction, "tbr.emoji.set.tracking_success", emoji=service.tracking_emoji
+    )
+    if failed:
+        await _reply(interaction, "tbr.emoji.set.partial", count=failed)
+
+
+async def _set_participants_emoji(
+    interaction: discord.Interaction,
+    raw: str | None,
+    raw2: str | None,
+    month: str | None,
+) -> None:
+    if raw is None:
+        raw2 = None
+    else:
+        for value in filter(None, (raw, raw2)):
+            if not await _usable_emoji(interaction, value):
+                await _reply(interaction, "tbr.emoji.set.invalid")
+                return
+    target_month = await _month_argument(interaction, month)
+    if target_month is None or await _is_closed(interaction, target_month):
+        return
+    service = _service(interaction)
+    await service.update_month(target_month, emoji=raw, emoji2=raw2)
+    await update_roster(interaction.guild, service, target_month)
+    await _reply(
+        interaction,
+        "tbr.emoji.set.participants_success",
+        month=month_label(target_month),
+        emoji=raw or t("tbr.default_emoji"),
+        emoji2=raw2 or raw or t("tbr.default_emoji"),
+    )
+
+
 @emoji_group.command(name="set", description=t("tbr.emoji.set.description"))
 @app_commands.describe(
+    kind=t("tbr.emoji.set.param_kind"),
     emoji=t("tbr.emoji.set.param_emoji"),
     emoji2=t("tbr.emoji.set.param_emoji2"),
-    month=t("tbr.entry.param_month"),
+    month=t("tbr.emoji.set.param_month"),
+)
+@app_commands.choices(
+    kind=[
+        app_commands.Choice(name=t(f"tbr.emoji.set.kinds.{key}"), value=key)
+        for key in (EMOJI_TRACKING, EMOJI_PARTICIPANTS)
+    ]
 )
 async def set_emoji(
     interaction: discord.Interaction,
+    kind: str,
     emoji: str,
     emoji2: str | None = None,
     month: str | None = None,
@@ -275,62 +315,16 @@ async def set_emoji(
     if not await require_admin(interaction):
         return
     raw: str | None = emoji.strip()
-    raw2 = (emoji2 or "").strip() or None
-    if raw.lower() == CLEAR:
-        raw = raw2 = None
-    else:
-        try:
-            parse_emoji(raw)
-            if raw2 is not None:
-                parse_emoji(raw2)
-        except ValueError:
-            await _reply(interaction, "tbr.emoji.set.invalid")
-            return
-    target_month = await _month_argument(interaction, month)
-    if target_month is None or await _is_closed(interaction, target_month):
-        return
-    service = _service(interaction)
-    await interaction.response.defer(ephemeral=True, thinking=True)
-    await service.update_month(target_month, emoji=raw, emoji2=raw2)
-    await update_roster(interaction.guild, service, target_month)
-    await _reply(
-        interaction,
-        "tbr.emoji.set.success",
-        month=month_label(target_month),
-        emoji=raw or t("tbr.default_emoji"),
-        emoji2=raw2 or raw or t("tbr.default_emoji"),
-    )
-
-
-@tracking_group.command(
-    name="set", description=t("tbr.tracking.set.description")
-)
-@app_commands.describe(emoji=t("tbr.tracking.set.param_emoji"))
-async def set_tracking_emoji(interaction: discord.Interaction, emoji: str) -> None:
-    if not await require_admin(interaction):
-        return
-    raw: str | None = emoji.strip()
-    await interaction.response.defer(ephemeral=True, thinking=True)
     if raw.lower() == CLEAR:
         raw = None
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    if kind == EMOJI_TRACKING:
+        # One mark for every month, and a single reaction: the rest is ignored.
+        await _set_tracking_mark(interaction, raw)
     else:
-        try:
-            parsed = parse_emoji(raw)
-        except ValueError:
-            await _reply(interaction, "tbr.tracking.set.invalid")
-            return
-        if isinstance(parsed, discord.PartialEmoji) and not await can_use_emoji(
-            interaction, parsed
-        ):
-            await _reply(interaction, "tbr.tracking.set.invalid")
-            return
-    service = _service(interaction)
-    failed = await change_tracking_emoji(interaction.guild, service, raw)
-    await _reply(
-        interaction, "tbr.tracking.set.success", emoji=service.tracking_emoji
-    )
-    if failed:
-        await _reply(interaction, "tbr.tracking.set.partial", count=failed)
+        await _set_participants_emoji(
+            interaction, raw, (emoji2 or "").strip() or None, month
+        )
 
 
 @xp_group.command(name="set", description=t("tbr.xp.set.description"))
@@ -385,6 +379,7 @@ async def view(interaction: discord.Interaction) -> None:
         days=service.join_days,
         limit=service.char_limit,
         xp=service.max_xp,
+        participation=PARTICIPATION_XP,
         tracking=service.tracking_emoji,
         welcome=jump_url(
             interaction.guild_id,
@@ -396,11 +391,11 @@ async def view(interaction: discord.Interaction) -> None:
     )
 
 
-@entry_group.command(name="set", description=t("tbr.entry.set.description"))
+@planning_group.command(name="set", description=t("tbr.planning.set.description"))
 @app_commands.describe(
-    member=t("tbr.entry.param_member"),
-    message=t("tbr.entry.set.param_message"),
-    month=t("tbr.entry.param_month"),
+    member=t("tbr.planning.param_member"),
+    message=t("tbr.planning.set.param_message"),
+    month=t("tbr.planning.param_month"),
 )
 async def set_entry(
     interaction: discord.Interaction,
@@ -429,15 +424,15 @@ async def set_entry(
     await set_tracking(interaction.guild, service, target_month, member.id, found)
     await _reply(
         interaction,
-        "tbr.entry.set.success",
+        "tbr.planning.set.success",
         user=member.mention,
         month=month_label(target_month),
     )
 
 
-@entry_group.command(name="remove", description=t("tbr.entry.remove.description"))
+@planning_group.command(name="remove", description=t("tbr.planning.remove.description"))
 @app_commands.describe(
-    member=t("tbr.entry.param_member"), month=t("tbr.entry.param_month")
+    member=t("tbr.planning.param_member"), month=t("tbr.planning.param_month")
 )
 async def remove_entry(
     interaction: discord.Interaction,
@@ -457,7 +452,7 @@ async def remove_entry(
         return
     await interaction.response.defer(ephemeral=True, thinking=True)
     await remove_tracking(interaction.guild, service, entry)
-    await _reply(interaction, "tbr.entry.remove.success", **values)
+    await _reply(interaction, "tbr.planning.remove.success", **values)
 
 
 async def _send_lines(
@@ -471,8 +466,8 @@ async def _send_lines(
     await send_paginated(interaction, pages, len(lines))
 
 
-@entry_group.command(name="list", description=t("tbr.entry.list.description"))
-@app_commands.describe(month=t("tbr.entry.param_month"))
+@planning_group.command(name="list", description=t("tbr.planning.list.description"))
+@app_commands.describe(month=t("tbr.planning.param_month"))
 async def list_entries(
     interaction: discord.Interaction, month: str | None = None
 ) -> None:
@@ -484,13 +479,13 @@ async def list_entries(
     entries = await _service(interaction).entries(target_month)
     if not entries:
         await _reply(
-            interaction, "tbr.entry.list.empty", month=month_label(target_month)
+            interaction, "tbr.planning.list.empty", month=month_label(target_month)
         )
         return
     await interaction.response.defer(ephemeral=True, thinking=True)
     lines = [
         t(
-            "tbr.entry.list.line",
+            "tbr.planning.list.line",
             user=f"<@{entry.user_id}>",
             link=jump_url(interaction.guild_id, entry.thread_id, entry.message_id),
         )
@@ -498,7 +493,7 @@ async def list_entries(
     ]
     await _send_lines(
         interaction,
-        t("tbr.entry.list.title", month=month_label(target_month)),
+        t("tbr.planning.list.title", month=month_label(target_month)),
         lines,
     )
 
@@ -521,9 +516,7 @@ async def _preview_participants(interaction: discord.Interaction, month: str) ->
         row.emoji if row else None,
         row.emoji2 if row else None,
     )
-    await interaction.followup.send(
-        embeds=embeds, view=_inert(TbrRosterView()), ephemeral=True
-    )
+    await interaction.followup.send(embeds=embeds, ephemeral=True)
 
 
 async def _preview_reminder(interaction: discord.Interaction, month: str) -> None:
@@ -533,7 +526,7 @@ async def _preview_reminder(interaction: discord.Interaction, month: str) -> Non
         await _reply(interaction, "tbr.errors.not_configured")
         return
     if not entries:
-        await _reply(interaction, "tbr.entry.list.empty", month=month_label(month))
+        await _reply(interaction, "tbr.planning.list.empty", month=month_label(month))
         return
     row = await service.month(month)
     link = jump_url(
@@ -580,7 +573,7 @@ async def _preview_results(interaction: discord.Interaction, month: str) -> None
     bot = bot_of(interaction)
     readings = await preview(interaction.guild, bot.tbr, bot.tbr_reader, month)
     if not readings:
-        await _reply(interaction, "tbr.entry.list.empty", month=month_label(month))
+        await _reply(interaction, "tbr.planning.list.empty", month=month_label(month))
         return
     standings = [
         standing_of(r.entry)
@@ -638,7 +631,7 @@ PREVIEWS = {
 
 @tbr_group.command(name="dryrun", description=t("tbr.dryrun.description"))
 @app_commands.describe(
-    message=t("tbr.dryrun.param_message"), month=t("tbr.entry.param_month")
+    message=t("tbr.dryrun.param_message"), month=t("tbr.planning.param_month")
 )
 @app_commands.choices(
     message=[
