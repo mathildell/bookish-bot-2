@@ -119,14 +119,14 @@ Implemented features:
   is edited over the length limit and keeps a warning reaction on it until it
   fits again,
   welcomes new threads (reposting the
-  `/tbr welcome set` message like the buddy-read reference, else built-in text), reacts to the tracked list, keeps a pinned participant
+  `/tbr welcome set` message like the buddy-read reference, else built-in text), reacts to the tracked list (emoji set with `/tbr tracking set`), keeps a pinned participant
   list per month (per-month title emoji, refresh button, deleted once results
   are posted) in the masterpost thread, pings participants 2 days before the
   tally, and at the daily reset on the 1st has the utility model extract each
-  list (read = 1, DNF = 0.5; XP = configurable maximum (default 500) x share, none for XP-frozen members), pays XP once per entry and posts
+  list, hinted by the legend saved from the member's first thread post (re-read only after relevant edits) (read = 1, DNF = 0.5; XP = configurable maximum (default 500) x share, none for XP-frozen members), pays XP once per entry and posts
   the leaderboard. Any unreadable list holds all payouts and alerts the updates
   channel with a Retry button. `/tbr` is admin-only (channel, masterpost,
-  welcome, emoji, xp, window, limit, view, entry set/remove/list, dryrun). The bot is single-server,
+  welcome, emoji, tracking, xp, window, limit, view, entry set/remove/list, dryrun). The bot is single-server,
   so the TBR tables have no guild column.
 - **Ping** — `/ping` replies with a friendly note and the bot's latency.
 
@@ -205,7 +205,7 @@ bot/
                            BiweeklyThemeSetting, ViewMessage, MemberProfile,
                            BotSetting, Reminder, ReminderSnooze, Birthday,
                            BirthdaySetting, BirthdayMessage, BirthdayImage,
-                           TbrSetting, TbrMonth, TbrEntry)
+                           TbrSetting, TbrMonth, TbrEntry, TbrLegend)
   notifications.py         level-up, streak-closed and theme-failure announcements
   commands/
     booster.py             /booster root group

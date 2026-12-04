@@ -1,15 +1,14 @@
 tbr:
   group_description: "The monthly TBR"
-  tracking_emoji: "🍳"
+  tracking_emoji: "👁️"
   long_list_emoji: "⚠️"
   default_emoji: "📚"
   month_label: "%{month} %{year}"
   welcome: |-
     **Welcome to your TBR thread!**
-    To join a month, post your list here with the month in a heading, for example `## My March TBR`.
+    To join a month, post your list here with the month in a heading, for example `## March` or `## My Mar picks`.
     You can post it from 3 days before the 1st up to %{days} day(s) after it. I'll react with %{emoji} on the list I'm tracking; only your first one of the month counts.
     Mark your books however you like and keep editing that message. At the end of the month I'll read it and award XP: a finished book is worth 1 point, a DNF half a point.
-    If you mistype the heading, post the list again.
   long_list: "What a daring TBR! Unfortunately, I can't quite keep pace with you: this list is so long that some of its books might get dropped from the tally. Keeping it under %{limit} characters should help me count them all."
   dismiss:
     label: "Dismiss"
@@ -17,17 +16,17 @@ tbr:
     not_owner: "Only the owner of this thread can dismiss that."
   roster:
     title: "## %{emoji} %{month} TBR participants %{emoji2}"
-    line: "- **%{user}:** [View TBR list](%{link})"
+    line: "- **%{user}** [monthly planning](%{link})"
     refresh_emoji: "🔄"
     closed: "This participant list can no longer be refreshed."
     empty: "Nobody is taking part yet."
     truncated: "- and more..."
   reminder: |-
-    A gentle reminder to check your TBR threads and bring your lists up to date: [participants](%{link}).
-    Results are tallied %{relative}, on %{time}.
+    Reminder to check your TBR threads and update your respective lists! Check out the [masterpost](%{link}) :clipboard: 
+    Results will be tallied %{relative}, on %{time}.
   leaderboard:
     title: "## %{emoji} %{month} TBR results %{emoji2}"
-    intro: "Finishing the whole list is worth %{xp} XP. Well done for trying!"
+    intro: "Thank you for participating this month! %{xp} XP. Well done for trying!"
     completion: "> **%{percent}%** completed (%{read} read, %{dnf} DNF, %{books} listed)"
     frozen: "> %{frozen}~~**`%{xp}` XP**~~ (Level `%{l}`, `%{n}`/`%{needed}` XP)"
   failure:
@@ -43,8 +42,16 @@ tbr:
       You extract a reader's monthly book list. The user message is that list, written in Discord markdown with the reader's own layout and emojis.
       Reply with JSON only, shaped as {"books": [{"title": "...", "status": "read"}]}.
       status is one of "read" (finished), "dnf" (did not finish, abandoned), "reading" (in progress) or "tbr" (not started).
-      Work out what each emoji, symbol or text style means from a legend in the message if there is one, otherwise from context. Star ratings usually mean the book was read. Struck-through titles usually mean finished unless the legend says otherwise.
+      Work out what each emoji, symbol or text style means from a legend in the message if there is one, otherwise from context. Star ratings usually mean the book was read. Struck-through titles usually mean dnf unless the legend says otherwise.
       The legend, headings, notes and chatter are not books. List every book exactly once. If you cannot tell a book's status, use "tbr".
+    hints: |-
+      Older notes on this reader's symbols: %{legend}.
+      They may be outdated. A legend in the list comes first, then how symbols are clearly used in the list; use these notes only for what is still unclear. They are not books.
+    legend_prompt: |-
+      The user message is a post from a reader's book list thread, written in Discord markdown. Find its legend: the explanation of what emojis, symbols or text styles mean for reading progress.
+      Reply with JSON only, shaped as {"legend": [{"symbol": "...", "status": "read"}], "lines": ["..."]}.
+      status is one of "read" (finished), "dnf" (did not finish, abandoned), "reading" (in progress) or "tbr" (not started).
+      "lines" holds the lines of the post that make up the legend, copied exactly. Books are not part of the legend. Only report what the post explains; if it has no legend, reply with empty lists.
   errors:
     chatbot_off: "the chatbot is switched off"
     model_unavailable: "the model could not be reached"
@@ -76,6 +83,14 @@ tbr:
       param_emoji2: "Emoji after the title (defaults to the first one)"
       success: "%{month} titles are now decorated: %{emoji} ... %{emoji2}"
       invalid: "That isn't an emoji I can use."
+  tracking:
+    group_description: "The mark on tracked lists"
+    set:
+      description: "Set the emoji the bot reacts with on tracked lists"
+      param_emoji: "The emoji, or 'none' for the default"
+      success: "Tracked lists are now marked with %{emoji}."
+      partial: "I couldn't update the reaction on %{count} tracked list(s)."
+      invalid: "That isn't an emoji I can use. Pick a standard emoji or one from this server."
   xp:
     group_description: "TBR rewards"
     set:
@@ -109,6 +124,7 @@ tbr:
       Join window: 3 days before the 1st to %{days} day(s) after it
       Long list warning: %{limit} characters
       Maximum XP: %{xp}
+      Tracking emoji: %{tracking}
       Welcome message: %{welcome}
     unset: "not set"
     welcome_default: "built-in text"
@@ -139,3 +155,4 @@ tbr:
       long_list: "Long list warning"
     empty: "No list could be read, so nothing would be posted."
     failed: "%{user}: not read (%{error})"
+    legend: "%{user}: saved legend: %{legend}"

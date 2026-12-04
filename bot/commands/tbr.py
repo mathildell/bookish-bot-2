@@ -25,6 +25,7 @@ from ..services.tbr import (
 )
 from ..services.tbr_events import (
     MESSAGE_LIMIT,
+    change_tracking_emoji,
     jump_url,
     leaderboard_embeds,
     month_label,
@@ -39,10 +40,11 @@ from ..services.tbr_events import (
     update_roster,
     welcome_text,
 )
+from ..services.tbr_reader import legend_text
 from ..services.theme_submissions import split_lines
 from ..texts import t
 from .bot_say import parse_message_link
-from .checks import is_admin, require_admin
+from .checks import can_use_emoji, is_admin, require_admin
 from .listing import send_paginated
 from .settings import CLEAR
 
@@ -57,6 +59,11 @@ masterpost_group = app_commands.Group(
 )
 emoji_group = app_commands.Group(
     name="emoji", description=t("tbr.emoji.group_description"), parent=tbr_group
+)
+tracking_group = app_commands.Group(
+    name="tracking",
+    description=t("tbr.tracking.group_description"),
+    parent=tbr_group,
 )
 xp_group = app_commands.Group(
     name="xp", description=t("tbr.xp.group_description"), parent=tbr_group
@@ -295,6 +302,37 @@ async def set_emoji(
     )
 
 
+@tracking_group.command(
+    name="set", description=t("tbr.tracking.set.description")
+)
+@app_commands.describe(emoji=t("tbr.tracking.set.param_emoji"))
+async def set_tracking_emoji(interaction: discord.Interaction, emoji: str) -> None:
+    if not await require_admin(interaction):
+        return
+    raw: str | None = emoji.strip()
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    if raw.lower() == CLEAR:
+        raw = None
+    else:
+        try:
+            parsed = parse_emoji(raw)
+        except ValueError:
+            await _reply(interaction, "tbr.tracking.set.invalid")
+            return
+        if isinstance(parsed, discord.PartialEmoji) and not await can_use_emoji(
+            interaction, parsed
+        ):
+            await _reply(interaction, "tbr.tracking.set.invalid")
+            return
+    service = _service(interaction)
+    failed = await change_tracking_emoji(interaction.guild, service, raw)
+    await _reply(
+        interaction, "tbr.tracking.set.success", emoji=service.tracking_emoji
+    )
+    if failed:
+        await _reply(interaction, "tbr.tracking.set.partial", count=failed)
+
+
 @xp_group.command(name="set", description=t("tbr.xp.set.description"))
 @app_commands.describe(amount=t("tbr.xp.set.param_amount"))
 async def set_xp(
@@ -347,6 +385,7 @@ async def view(interaction: discord.Interaction) -> None:
         days=service.join_days,
         limit=service.char_limit,
         xp=service.max_xp,
+        tracking=service.tracking_emoji,
         welcome=jump_url(
             interaction.guild_id,
             service.welcome_channel_id,
@@ -564,6 +603,21 @@ async def _preview_results(interaction: discord.Interaction, month: str) -> None
             await interaction.followup.send(embed=embed, ephemeral=True)
     else:
         await _reply(interaction, "tbr.dryrun.empty")
+    legends = [
+        t(
+            "tbr.dryrun.legend",
+            user=f"<@{r.entry.user_id}>",
+            legend=legend_text(r.hints),
+        )
+        for r in readings
+        if r.hints
+    ]
+    for block in split_lines(legends, MESSAGE_LIMIT):
+        await interaction.followup.send(
+            block,
+            allowed_mentions=discord.AllowedMentions.none(),
+            ephemeral=True,
+        )
     failures = [
         t("tbr.dryrun.failed", user=f"<@{r.entry.user_id}>", error=r.error)
         for r in readings

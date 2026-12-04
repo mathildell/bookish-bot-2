@@ -690,10 +690,12 @@ Members keep a monthly "to be read" list in their own thread of a TBR forum.
 New threads get a pinned welcome message: a copy of the message chosen with
 `/tbr welcome set` (its text and embeds, read fresh each time so edits apply),
 or a built-in text while none is set (`message: none` goes back to it). A list counts when the thread owner
-posts it with the month in a `#`, `##` or `###` heading (for example
-`## My March TBR`, abbreviations accepted) between 3 days before the 1st and the
+posts it with the month, in full or abbreviated, in a heading (a line starting
+with `#`, `##` or `###` and a space, for example `## March`; no other wording is
+required) between 3 days before the 1st and the
 configured number of days after it (default 7). Only the first list of a month
-counts; the bot reacts to it, and if it is deleted the next qualifying message
+counts; the bot reacts to it (`/tbr tracking set`, which also moves the reaction
+on lists already tracked; `emoji: none` restores the default), and if it is deleted the next qualifying message
 takes over. Edits are not watched for new headings, but a tracked list that is
 edited past the length limit gets the long-list warning (again only if it was
 shortened below the limit in between). The warning has a Dismiss button that
@@ -705,7 +707,11 @@ the month's emoji (`/tbr emoji set`, 📚 while unset) and carrying a 🔄 butto
 that redraws it. Each participant's entry links to their tracked list message. The list is deleted when the month's results are posted. Two days before
 the end of the month the bot pings the participants there. At the daily reset on
 the 1st the chatbot's utility model reads every list: a finished book is worth 1
-point, a DNF 0.5, anything else 0. Members earn the maximum XP (`/tbr xp set`, default 500) times the share of points
+point, a DNF 0.5, anything else 0. The legend in the first post of a member's
+thread is read once, saved, and handed to the model as an older hint (the
+current list comes first). It is read again at the next tally only if an edit
+changes the legend's lines (or edits a post that had none); a saved legend
+survives its post losing it, and is forgotten when the member leaves. Members earn the maximum XP (`/tbr xp set`, default 500) times the share of points
 and a leaderboard of everyone, laid out like the XP leaderboard with the level
 progress earned, is posted in the masterpost. Members whose XP is frozen receive
 nothing; their XP is shown struck out with an ice cube. If a list cannot be
@@ -718,6 +724,7 @@ dropped from unfinished months.
 /tbr masterpost set thread:
 /tbr welcome set message:
 /tbr emoji set emoji: [emoji2:] [month:]
+/tbr tracking set emoji:
 /tbr xp set amount:
 /tbr window set days:
 /tbr limit set characters:

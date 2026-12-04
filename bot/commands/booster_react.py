@@ -63,20 +63,6 @@ def _member_name(
 _EMOJI_NAME_INVALID = re.compile(r"[^a-zA-Z0-9_]+")
 
 
-async def _can_use_emoji(
-    interaction: discord.Interaction, emoji: PartialEmoji
-) -> bool:
-    if emoji.id is None:
-        return False
-    if interaction.guild is not None and interaction.guild.get_emoji(emoji.id):
-        return True
-    try:
-        owned = await interaction.client.fetch_application_emojis()
-    except discord.HTTPException:
-        return False
-    return any(entry.id == emoji.id for entry in owned)
-
-
 async def _delete_application_emoji(
     interaction: discord.Interaction, old: str
 ) -> None:
@@ -193,7 +179,7 @@ async def set_react(
                 ephemeral=True,
             )
             return
-        if isinstance(parsed, PartialEmoji) and not await _can_use_emoji(
+        if isinstance(parsed, PartialEmoji) and not await can_use_emoji(
             interaction, parsed
         ):
             await interaction.followup.send(

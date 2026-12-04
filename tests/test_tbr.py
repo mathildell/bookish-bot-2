@@ -36,12 +36,22 @@ class HeadingTests(unittest.TestCase):
             "## Desiree's March TBR",
             "intro\n# MAR tbr\n- a",
             "### mar. list",
+            "# March",
+            "## Books for Mar",
         ):
             self.assertEqual(tbr_service.heading_months(content), [3], content)
         self.assertEqual(tbr_service.heading_months("## Sept TBR"), [9])
 
     def test_ignores_text_outside_headings(self) -> None:
-        for content in ("My March TBR", "-# march", "#### march", "#march"):
+        for content in (
+            "My March TBR",
+            "-# march",
+            "#### march",
+            "#march",
+            "  # march",
+            "see # march",
+            "#\nmarch",
+        ):
             self.assertEqual(tbr_service.heading_months(content), [], content)
 
 
@@ -376,6 +386,110 @@ class DismissWarningTests(unittest.TestCase):
         interaction.response.send_message.assert_awaited_once()
 
 
+class TrackingEmojiTests(unittest.TestCase):
+    def test_moves_the_reaction_on_unfinished_lists(self) -> None:
+        service = _FakeService([_entry(1)])
+        old = service.tracking_emoji
+        service.unfinished_months = AsyncMock(return_value=[service.row])
+
+        async def remember(emoji):
+            service.custom_tracking_emoji = emoji
+
+        service.set_tracking_emoji = remember
+        message = SimpleNamespace(add_reaction=AsyncMock(), remove_reaction=AsyncMock())
+        thread = SimpleNamespace(
+            archived=True, edit=AsyncMock(), get_partial_message=lambda _: message
+        )
+        guild = SimpleNamespace(me=object())
+        with patch.object(tbr_events, "fetch_thread", AsyncMock(return_value=thread)):
+            failed = asyncio.run(
+                tbr_events.change_tracking_emoji(guild, service, "X")
+            )
+        self.assertEqual(failed, 0)
+        self.assertEqual(service.tracking_emoji, "X")
+        thread.edit.assert_awaited_once_with(archived=False)
+        message.add_reaction.assert_awaited_once_with("X")
+        message.remove_reaction.assert_awaited_once_with(old, guild.me)
+        self.assertIn("X", tbr_events.welcome_text(service))
+
+
+class LegendTests(unittest.TestCase):
+    post = "## March\nKey: V = read\nX = dnf\n- Dune V"
+
+    def test_parses_pairs_and_quoted_lines(self) -> None:
+        legend = tbr_reader.parse_legend(
+            '{"legend": [{"symbol": "V", "status": "Read"},'
+            ' {"symbol": "?", "status": "nope"}], "lines": ["Key: V = read"]}',
+            self.post,
+        )
+        self.assertEqual(legend.pairs, [{"symbol": "V", "status": "read"}])
+        self.assertEqual(legend.lines, ["Key: V = read"])
+
+    def test_misquoted_lines_are_dropped(self) -> None:
+        legend = tbr_reader.parse_legend(
+            '{"legend": [{"symbol": "V", "status": "read"}], "lines": ["V: done"]}',
+            self.post,
+        )
+        self.assertEqual(legend.lines, [])
+
+    def test_only_changed_legend_lines_call_for_a_new_reading(self) -> None:
+        lines = ["Key: V = read", "X = dnf"]
+        self.assertTrue(tbr_service.legend_intact(lines, self.post + " V"))
+        self.assertFalse(
+            tbr_service.legend_intact(lines, self.post.replace("dnf", "read"))
+        )
+        self.assertFalse(tbr_service.legend_intact([], self.post))
+
+    def test_hints_reach_the_model(self) -> None:
+        chat = SimpleNamespace(complete_json=AsyncMock(return_value='{"books": []}'))
+        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
+        asyncio.run(reader.read("list", [{"symbol": "V", "status": "read"}]))
+        self.assertIn("V = read", chat.complete_json.await_args.args[0])
+        asyncio.run(reader.read("list"))
+        self.assertNotIn("Older notes", chat.complete_json.await_args.args[0])
+
+    def _hints(self, saved, *, answer=None):
+        pairs = [{"symbol": "V", "status": "read"}]
+        service = SimpleNamespace(
+            legend=AsyncMock(return_value=saved),
+            save_legend=AsyncMock(),
+            keep_legend=AsyncMock(),
+        )
+        reader = SimpleNamespace(
+            read_legend=AsyncMock(
+                side_effect=answer,
+                return_value=tbr_reader.Legend(pairs, []),
+            )
+        )
+        thread = SimpleNamespace(
+            id=7,
+            fetch_message=AsyncMock(return_value=SimpleNamespace(content=self.post)),
+        )
+        hints = asyncio.run(tbr_events._legend_hints(thread, service, reader, 1))
+        return hints, thread, service
+
+    def test_a_fresh_legend_needs_neither_discord_nor_the_model(self) -> None:
+        saved = SimpleNamespace(stale=False, thread_id=7, pairs=[{"symbol": "o"}])
+        hints, thread, service = self._hints(saved)
+        self.assertEqual(hints, ({"symbol": "o"},))
+        thread.fetch_message.assert_not_awaited()
+        service.save_legend.assert_not_awaited()
+
+    def test_a_missing_or_stale_legend_is_read_and_saved(self) -> None:
+        for saved in (None, SimpleNamespace(stale=True, thread_id=7, pairs=[])):
+            hints, thread, service = self._hints(saved)
+            self.assertEqual(hints[0]["symbol"], "V")
+            thread.fetch_message.assert_awaited_once_with(7)
+            service.save_legend.assert_awaited_once()
+
+    def test_a_garbled_answer_keeps_the_old_hints(self) -> None:
+        saved = SimpleNamespace(stale=True, thread_id=7, pairs=[{"symbol": "o"}])
+        error = tbr_reader.TbrReadError("tbr.errors.unreadable_reply")
+        hints, _, service = self._hints(saved, answer=error)
+        self.assertEqual(hints, ({"symbol": "o"},))
+        service.save_legend.assert_not_awaited()
+
+
 class MasterpostEmbedTests(unittest.TestCase):
     client = SimpleNamespace(default_embed_color=None, transparent_embed_image=None)
 
@@ -385,7 +499,7 @@ class MasterpostEmbedTests(unittest.TestCase):
         self.assertEqual(
             embed.description,
             "## X December 2026 TBR participants X\n"
-            "- **<@5>:** [View TBR list](https://discord.com/channels/1/6/7)",
+            "- **<@5>** [monthly planning](https://discord.com/channels/1/6/7)",
         )
         [embed] = tbr_events.roster_embeds(self.client, 1, "2026-12", [], "X", "Y")
         self.assertTrue(
@@ -416,6 +530,7 @@ class CommandTreeTests(unittest.TestCase):
                 "masterpost",
                 "welcome",
                 "emoji",
+                "tracking",
                 "xp",
                 "window",
                 "limit",

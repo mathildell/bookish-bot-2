@@ -7,6 +7,7 @@ reset (:mod:`.reset`).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -16,7 +17,8 @@ import discord
 from sqlalchemy import select
 
 from ..db import session_scope
-from ..models import TbrEntry, TbrMonth, TbrSetting
+from ..models import TbrEntry, TbrLegend, TbrMonth, TbrSetting
+from ..texts import t
 from . import level as level_service
 from .reset import clock
 
@@ -64,7 +66,7 @@ _MONTH_WORDS = {
     "sept": 9,
 }
 
-_HEADING_RE = re.compile(r"^\s{0,3}#{1,3}\s+(.+)$", re.MULTILINE)
+_HEADING_RE = re.compile(r"^#{1,3} +(.+)$", re.MULTILINE)
 _WORD_RE = re.compile(r"[A-Za-z]+")
 _MONTH_ID_RE = re.compile(r"(\d{4})-(\d{1,2})")
 
@@ -219,6 +221,19 @@ def parse_month(raw: str | None, today: date) -> str | None:
     return month_id(year, number)
 
 
+def content_hash(content: str) -> str:
+    return hashlib.sha256((content or "").encode()).hexdigest()
+
+
+def legend_intact(lines: Sequence[str], content: str) -> bool:
+    """Whether every line a legend was read from is still in the post.
+
+    A post without known legend lines never counts as intact, so any change
+    to it gets read again.
+    """
+    return bool(lines) and all(line in content for line in lines)
+
+
 class TbrService:
     """Settings, months and entries of the monthly TBR."""
 
@@ -237,8 +252,13 @@ class TbrService:
         self.max_xp = DEFAULT_MAX_XP
         self.welcome_channel_id: int | None = None
         self.welcome_message_id: int | None = None
+        self.custom_tracking_emoji: str | None = None
         # Serialises tracking changes and the tally against each other.
         self.lock = asyncio.Lock()
+
+    @property
+    def tracking_emoji(self) -> str:
+        return self.custom_tracking_emoji or t("tbr.tracking_emoji")
 
     def is_member_thread(self, thread_id: int, parent_id: int | None) -> bool:
         return (
@@ -257,6 +277,7 @@ class TbrService:
         self.max_xp = (row.max_xp if row else None) or DEFAULT_MAX_XP
         self.welcome_channel_id = row.welcome_channel_id if row else None
         self.welcome_message_id = row.welcome_message_id if row else None
+        self.custom_tracking_emoji = row.tracking_emoji if row else None
 
     async def set_forum_channel(self, channel_id: int) -> None:
         await self._update_settings(forum_channel_id=channel_id)
@@ -277,6 +298,10 @@ class TbrService:
     async def set_max_xp(self, amount: int) -> None:
         await self._update_settings(max_xp=amount)
         self.max_xp = amount
+
+    async def set_tracking_emoji(self, emoji: str | None) -> None:
+        await self._update_settings(tracking_emoji=emoji)
+        self.custom_tracking_emoji = emoji
 
     async def set_welcome_message(
         self, channel_id: int | None, message_id: int | None
@@ -405,6 +430,68 @@ class TbrService:
                 )
             await session.commit()
             return change
+
+    async def legend(self, user_id: int) -> TbrLegend | None:
+        async with session_scope() as session:
+            return await session.get(TbrLegend, user_id)
+
+    async def legends(self) -> list[TbrLegend]:
+        async with session_scope() as session:
+            rows = await session.execute(select(TbrLegend))
+            return list(rows.scalars())
+
+    async def save_legend(
+        self,
+        user_id: int,
+        *,
+        thread_id: int,
+        pairs: list[dict],
+        lines: list[str],
+        content: str,
+    ) -> None:
+        """Store what the first post says, keeping old pairs if it says nothing."""
+        async with session_scope() as session:
+            row = await session.get(TbrLegend, user_id)
+            if row is None:
+                row = TbrLegend(user_id=user_id, pairs=[])
+                session.add(row)
+            row.thread_id = thread_id
+            row.pairs = pairs or row.pairs
+            row.lines = lines
+            row.content_hash = content_hash(content)
+            row.stale = False
+            await session.commit()
+
+    async def keep_legend(self, user_id: int) -> None:
+        """Settle a stale legend whose post can no longer be read."""
+        async with session_scope() as session:
+            row = await session.get(TbrLegend, user_id)
+            if row is not None:
+                row.lines = []
+                row.stale = False
+                await session.commit()
+
+    async def note_first_post(self, thread_id: int, content: str) -> None:
+        """Record an edit of a first post, marking its legend stale if needed."""
+        digest = content_hash(content)
+        async with session_scope() as session:
+            rows = await session.execute(
+                select(TbrLegend).where(TbrLegend.thread_id == thread_id)
+            )
+            for row in rows.scalars():
+                if row.content_hash == digest:
+                    continue
+                row.content_hash = digest
+                if not legend_intact(row.lines, content):
+                    row.stale = True
+            await session.commit()
+
+    async def delete_legend(self, user_id: int) -> None:
+        async with session_scope() as session:
+            row = await session.get(TbrLegend, user_id)
+            if row is not None:
+                await session.delete(row)
+                await session.commit()
 
     async def projected_standing(self, user_id: int, tally: Tally) -> Standing:
         """What a list would earn its owner if it were paid now."""

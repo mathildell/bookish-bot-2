@@ -65,3 +65,18 @@ def denial_message(
             return None
         return t("booster.permissions.cannot_manage_others", kind=scope)
     return t("components.permissions.no_permission")
+
+
+async def can_use_emoji(
+    interaction: discord.Interaction, emoji: discord.PartialEmoji
+) -> bool:
+    """Whether a custom emoji is one of this server's or the bot's own."""
+    if emoji.id is None:
+        return False
+    if interaction.guild is not None and interaction.guild.get_emoji(emoji.id):
+        return True
+    try:
+        owned = await interaction.client.fetch_application_emojis()
+    except discord.HTTPException:
+        return False
+    return any(entry.id == emoji.id for entry in owned)

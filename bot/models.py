@@ -1095,6 +1095,8 @@ class TbrSetting(Base):
     char_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # XP for completing a whole list.
     max_xp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The reaction on tracked lists; the built-in one is used while unset.
+    tracking_emoji: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # The message reposted and pinned in new member threads; the built-in
     # welcome text is used while unset.
     welcome_channel_id: Mapped[int | None] = mapped_column(
@@ -1124,6 +1126,27 @@ class TbrMonth(Base):
     # Closes the titles when it differs from ``emoji``.
     emoji2: Mapped[str | None] = mapped_column(String(100), nullable=True)
     reminder_sent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+
+
+class TbrLegend(Base):
+    """The emoji legend read from the first post of a member's TBR thread."""
+
+    __tablename__ = "tbr_legends"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=False
+    )
+    # Also the id of the thread's first post.
+    thread_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    # ``[{"symbol": ..., "status": ...}]``; kept when the post loses its legend.
+    pairs: Mapped[list] = mapped_column(JSON, nullable=False)
+    # The lines of the post the legend was read from; empty if it had none.
+    lines: Mapped[list] = mapped_column(JSON, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The post changed in a way that calls for reading it again.
+    stale: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"
     )
 

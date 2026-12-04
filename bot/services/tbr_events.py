@@ -57,6 +57,8 @@ class Reading:
     entry: TbrEntry
     tally: Tally | None = None
     error: str | None = None
+    # The older legend handed to the model alongside the list.
+    hints: tuple[dict, ...] = ()
 
 
 def month_label(month: str) -> str:
@@ -121,7 +123,7 @@ async def _pin(message: discord.Message) -> None:
 
 def welcome_text(service: TbrService) -> str:
     """The built-in welcome, used while no message has been chosen."""
-    return t("tbr.welcome", emoji=t("tbr.tracking_emoji"), days=service.join_days)
+    return t("tbr.welcome", emoji=service.tracking_emoji, days=service.join_days)
 
 
 async def welcome_thread(thread: discord.Thread, service: TbrService) -> None:
@@ -201,7 +203,7 @@ async def _mark_tracked(
     service: TbrService, month: str, user_id: int, message: discord.Message
 ) -> None:
     try:
-        await message.add_reaction(t("tbr.tracking_emoji"))
+        await message.add_reaction(service.tracking_emoji)
     except discord.HTTPException:
         logger.warning("Could not mark TBR list %s", message.id, exc_info=True)
     entry = await service.entry(month, user_id)
@@ -209,17 +211,60 @@ async def _mark_tracked(
         await _check_length(service, entry, message, message.content)
 
 
-async def _unmark(guild: discord.Guild, entry: TbrEntry) -> None:
+async def _unmark(
+    guild: discord.Guild, service: TbrService, entry: TbrEntry
+) -> None:
     try:
         thread = await fetch_thread(guild, entry.thread_id)
         if thread is None:
             return
         message = thread.get_partial_message(entry.message_id)
-        await message.remove_reaction(t("tbr.tracking_emoji"), guild.me)
+        await message.remove_reaction(service.tracking_emoji, guild.me)
         if entry.length_warned:
             await message.remove_reaction(t("tbr.long_list_emoji"), guild.me)
     except discord.HTTPException:
         logger.debug("Could not remove the TBR reactions", exc_info=True)
+
+
+async def _swap_mark(
+    guild: discord.Guild, entry: TbrEntry, old: str, new: str
+) -> bool:
+    try:
+        thread = await fetch_thread(guild, entry.thread_id)
+        if thread is None:
+            return False
+        if thread.archived:
+            await thread.edit(archived=False)
+        message = thread.get_partial_message(entry.message_id)
+        await message.add_reaction(new)
+        await message.remove_reaction(old, guild.me)
+    except discord.HTTPException:
+        logger.warning(
+            "Could not re-mark TBR list %s", entry.message_id, exc_info=True
+        )
+        return False
+    return True
+
+
+async def change_tracking_emoji(
+    guild: discord.Guild, service: TbrService, emoji: str | None
+) -> int:
+    """Switch the tracking reaction, moving it on every unfinished month's lists.
+
+    Returns how many lists could not be re-marked.
+    """
+    async with service.lock:
+        old = service.tracking_emoji
+        await service.set_tracking_emoji(emoji)
+        new = service.tracking_emoji
+        if new == old:
+            return 0
+        failed = 0
+        for row in await service.unfinished_months():
+            for entry in await service.entries(row.month):
+                if not await _swap_mark(guild, entry, old, new):
+                    failed += 1
+        return failed
 
 
 async def _track(
@@ -270,7 +315,7 @@ async def set_tracking(
     async with service.lock:
         previous = await service.entry(month, user_id)
         if previous is not None and previous.message_id != message.id:
-            await _unmark(guild, previous)
+            await _unmark(guild, service, previous)
         await _track(guild, service, month, user_id, message)
 
 
@@ -278,7 +323,7 @@ async def remove_tracking(
     guild: discord.Guild, service: TbrService, entry: TbrEntry
 ) -> None:
     async with service.lock:
-        await _unmark(guild, entry)
+        await _unmark(guild, service, entry)
         await service.delete_entry(entry.id)
         await refresh_roster(guild, service, entry.month)
 
@@ -511,6 +556,65 @@ async def send_reminder(
         await service.update_month(month, reminder_sent=True)
 
 
+async def _legend_hints(
+    thread: discord.Thread,
+    service: TbrService,
+    reader: TbrReader,
+    user_id: int,
+) -> tuple[dict, ...]:
+    """The member's saved legend, reading the first post only when needed."""
+    saved = await service.legend(user_id)
+    if saved is not None and not saved.stale and saved.thread_id == thread.id:
+        return tuple(saved.pairs)
+    previous = tuple(saved.pairs) if saved is not None else ()
+    try:
+        first = await thread.fetch_message(thread.id)
+        legend = await reader.read_legend(first.content)
+    except discord.NotFound:
+        await service.keep_legend(user_id)
+        return previous
+    except discord.HTTPException:
+        logger.warning("Could not open TBR first post %s", thread.id, exc_info=True)
+        return previous
+    except TbrReadError as exc:
+        # A garbled answer must not hold up payouts; it is asked again later.
+        if exc.key != "tbr.errors.unreadable_reply":
+            raise
+        logger.warning("Unreadable legend answer for TBR thread %s", thread.id)
+        return previous
+    await service.save_legend(
+        user_id,
+        thread_id=thread.id,
+        pairs=legend.pairs,
+        lines=legend.lines,
+        content=first.content,
+    )
+    return tuple(legend.pairs) or previous
+
+
+async def note_first_post(service: TbrService, thread_id: int, content: str) -> None:
+    async with service.lock:
+        await service.note_first_post(thread_id, content)
+
+
+async def check_first_posts(guild: discord.Guild, service: TbrService) -> None:
+    """Notice first posts edited while the bot was offline."""
+    for row in await service.legends():
+        try:
+            thread = await fetch_thread(guild, row.thread_id)
+            if thread is None:
+                continue
+            first = await thread.fetch_message(row.thread_id)
+        except discord.NotFound:
+            continue
+        except discord.HTTPException:
+            logger.warning(
+                "Could not check TBR first post %s", row.thread_id, exc_info=True
+            )
+            continue
+        await note_first_post(service, row.thread_id, first.content)
+
+
 async def _read_entry(
     guild: discord.Guild,
     service: TbrService,
@@ -537,20 +641,24 @@ async def _read_entry(
                 )
             if message is None:
                 return None
-        tally = tally_books(await reader.read(message.content))
+        hints = await _legend_hints(thread, service, reader, entry.user_id)
+        tally = tally_books(await reader.read(message.content, hints))
     except TbrReadError as exc:
         return Reading(entry, error=t(exc.key))
     except discord.HTTPException as exc:
         return Reading(entry, error=str(exc))
     if persist:
         await service.record_tally(entry.id, tally)
-    return Reading(entry, tally=tally)
+    return Reading(entry, tally=tally, hints=hints)
 
 
 async def preview(
     guild: discord.Guild, service: TbrService, reader: TbrReader, month: str
 ) -> list[Reading]:
-    """Read every list of a month without storing, paying or posting."""
+    """Read every list of a month without storing results, paying or posting.
+
+    Legends read on the way are saved, so the tally need not repeat them.
+    """
     entries = await service.entries(month)
     lookups = await resolve_member_lookups(
         guild, [entry.user_id for entry in entries]
@@ -820,8 +928,9 @@ async def _member_threads(
 async def catch_up(
     guild: discord.Guild, service: TbrService, *, now: datetime | None = None
 ) -> None:
-    """Track lists posted while the bot was offline."""
+    """Track lists and notice legend edits made while the bot was offline."""
     now = now or utcnow()
+    await check_first_posts(guild, service)
     # Brings participant lists up to date with how they are currently drawn.
     for row in await service.unfinished_months():
         if row.roster_message_id is not None:
