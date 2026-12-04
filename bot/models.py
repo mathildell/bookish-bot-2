@@ -1093,6 +1093,8 @@ class TbrSetting(Base):
     join_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Lists longer than this get a warning that they may be cut off.
     char_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # XP for completing a whole list.
+    max_xp: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The message reposted and pinned in new member threads; the built-in
     # welcome text is used while unset.
     welcome_channel_id: Mapped[int | None] = mapped_column(
@@ -1117,6 +1119,8 @@ class TbrMonth(Base):
     roster_message_id: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True
     )
+    # Decorates the month's titles in the masterpost; a default while unset.
+    emoji: Mapped[str | None] = mapped_column(String(100), nullable=True)
     reminder_sent: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"
     )

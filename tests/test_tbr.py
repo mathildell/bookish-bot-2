@@ -90,16 +90,18 @@ class WindowTests(unittest.TestCase):
 class ScoreTests(unittest.TestCase):
     def test_read_and_dnf_points(self) -> None:
         tally = tbr_service.tally_books(books("read", "dnf", "tbr", "reading"))
-        self.assertEqual((tally.points, tally.score, tally.xp), (1.5, 0.375, 188))
+        self.assertEqual((tally.points, tally.score, tally.xp(500)), (1.5, 0.375, 188))
 
     def test_full_and_empty_lists(self) -> None:
-        self.assertEqual(tbr_service.tally_books(books("read", "read")).xp, 500)
-        self.assertEqual(tbr_service.tally_books([]).xp, 0)
+        self.assertEqual(tbr_service.tally_books(books("read", "read")).xp(800), 800)
+        self.assertEqual(tbr_service.tally_books([]).xp(500), 0)
 
     def test_ties_share_a_place(self) -> None:
         full = tbr_service.tally_books(books("read"))
         none = tbr_service.tally_books(books("tbr"))
-        lines = tbr_events.ranked_lines([(1, none), (2, full), (3, full)])
+        lines = tbr_events.ranked_lines(
+            [(1, none, 0), (2, full, 500), (3, full, 500)]
+        )
         self.assertIn("**1.** <@2>", lines[0])
         self.assertIn("**1.** <@3>", lines[1])
         self.assertIn("**3.** <@1>", lines[2])
@@ -148,7 +150,9 @@ class ReminderTests(unittest.TestCase):
 class _FakeService(tbr_service.TbrService):
     def __init__(self, entries) -> None:
         super().__init__(guild_id=1)
-        self.row = SimpleNamespace(state="open", month="2026-12")
+        self.row = SimpleNamespace(
+            state="open", month="2026-12", roster_message_id=99, emoji=None
+        )
         self.rows = {entry.id: entry for entry in entries}
         self.payments: list[int] = []
 
@@ -177,6 +181,7 @@ class _FakeService(tbr_service.TbrService):
         if entry.paid:
             return None
         entry.paid = True
+        entry.xp = 500
         self.payments.append(entry_id)
         return LevelChangeResult(1, 1, 0, 0)
 
@@ -192,12 +197,17 @@ def _entry(number: int):
         read_books=None,
         dnf_books=None,
         paid=False,
+        xp=None,
     )
 
 
 class TallyTests(unittest.TestCase):
     def _run(self, service, readings, absent=()):
-        masterpost = SimpleNamespace(send=AsyncMock())
+        roster = SimpleNamespace(delete=AsyncMock())
+        masterpost = SimpleNamespace(
+            send=AsyncMock(), get_partial_message=lambda _: roster
+        )
+        self.roster = roster
 
         async def read(guild, svc, reader, entry, *, persist):
             reading = readings[entry.id]
@@ -214,7 +224,7 @@ class TallyTests(unittest.TestCase):
         ), patch.object(tbr_events, "_read_entry", read), patch.object(
             tbr_events, "resolve_member_lookups", lookups
         ), patch.object(tbr_events, "_alert_failure", alert), patch.object(
-            tbr_events, "leaderboard_embeds", lambda *args: ["board"]
+            tbr_events, "leaderboard_embeds", lambda *args, **kwargs: ["board"]
         ):
             done = asyncio.run(
                 tbr_events.run_tally(None, None, service, None, "2026-12", None)
@@ -248,6 +258,8 @@ class TallyTests(unittest.TestCase):
         self.assertEqual(service.payments, [1])
         self.assertEqual(service.row.state, "done")
         masterpost.send.assert_awaited_once()
+        self.roster.delete.assert_awaited_once()
+        self.assertIsNone(service.row.roster_message_id)
         done, masterpost, _ = self._run(service, readings)
         self.assertEqual(service.payments, [1])
         masterpost.send.assert_not_called()
@@ -277,8 +289,10 @@ class WelcomeTests(unittest.TestCase):
 
 
 class LengthWarningTests(unittest.TestCase):
-    def test_warns_each_time_the_list_grows_past_the_limit(self) -> None:
-        service = tbr_service.TbrService(guild_id=1)
+    def test_flags_the_list_while_it_is_over_the_limit(self) -> None:
+        service = tbr_service.TbrService(
+            guild_id=1, client=SimpleNamespace(user=object())
+        )
         service.char_limit = 10
         entry = SimpleNamespace(id=1, length_warned=False)
 
@@ -286,17 +300,78 @@ class LengthWarningTests(unittest.TestCase):
             entry.length_warned = warned
 
         service.set_length_warned = remember
-        message = SimpleNamespace(id=2, reply=AsyncMock())
+        message = SimpleNamespace(
+            id=2,
+            reply=AsyncMock(),
+            add_reaction=AsyncMock(),
+            remove_reaction=AsyncMock(),
+        )
 
         def edit(content):
             asyncio.run(tbr_events._check_length(service, entry, message, content))
-            return message.reply.await_count
+            return (
+                message.reply.await_count,
+                message.add_reaction.await_count,
+                message.remove_reaction.await_count,
+            )
 
-        self.assertEqual(edit("short"), 0)
-        self.assertEqual(edit("x" * 11), 1)
-        self.assertEqual(edit("x" * 20), 1)
-        self.assertEqual(edit("short"), 1)
-        self.assertEqual(edit("x" * 11), 2)
+        self.assertEqual(edit("short"), (0, 0, 0))
+        self.assertEqual(edit("x" * 11), (1, 1, 0))
+        self.assertEqual(edit("x" * 20), (1, 2, 0))
+        self.assertEqual(edit("short"), (1, 2, 1))
+        self.assertEqual(edit("x" * 11), (2, 3, 1))
+
+
+class DismissWarningTests(unittest.TestCase):
+    def _click(self, user_id: int):
+        interaction = SimpleNamespace(
+            user=SimpleNamespace(id=user_id),
+            channel=SimpleNamespace(owner_id=1),
+            response=SimpleNamespace(
+                defer=AsyncMock(),
+                send_message=AsyncMock(),
+                is_done=lambda: False,
+            ),
+            message=SimpleNamespace(delete=AsyncMock()),
+        )
+
+        async def click():
+            view = tbr_commands.TbrDismissView()
+            await view.children[0].callback(interaction)
+
+        asyncio.run(click())
+        return interaction
+
+    def test_the_thread_owner_deletes_the_warning(self) -> None:
+        self._click(1).message.delete.assert_awaited_once()
+
+    def test_anyone_else_is_refused(self) -> None:
+        interaction = self._click(2)
+        interaction.message.delete.assert_not_awaited()
+        interaction.response.send_message.assert_awaited_once()
+
+
+class MasterpostEmbedTests(unittest.TestCase):
+    client = SimpleNamespace(default_embed_color=None, transparent_embed_image=None)
+
+    def test_participant_list(self) -> None:
+        entry = SimpleNamespace(user_id=5, thread_id=6)
+        [embed] = tbr_events.roster_embeds(self.client, "2026-12", [entry], "X")
+        self.assertEqual(
+            embed.description,
+            "## X December 2026 TBR participants X\n- **<@5>:** <#6>",
+        )
+
+    def test_results_use_the_emoji_and_maximum_xp(self) -> None:
+        full = tbr_service.tally_books(books("read"))
+        [embed] = tbr_events.leaderboard_embeds(
+            self.client, "2026-12", [(5, full, 800)], max_xp=800, emoji="X"
+        )
+        self.assertTrue(
+            embed.description.startswith("## X December 2026 TBR results X")
+        )
+        self.assertIn("800 XP", embed.description)
+        self.assertIn("+800 XP", embed.description)
 
 
 class CommandTreeTests(unittest.TestCase):
@@ -310,6 +385,8 @@ class CommandTreeTests(unittest.TestCase):
                 "channel",
                 "masterpost",
                 "welcome",
+                "emoji",
+                "xp",
                 "window",
                 "limit",
                 "entry",

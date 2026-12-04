@@ -1,6 +1,8 @@
 tbr:
   group_description: "The monthly TBR"
   tracking_emoji: "🍳"
+  long_list_emoji: "⚠️"
+  default_emoji: "📚"
   month_label: "%{month} %{year}"
   welcome: |-
     **Welcome to your TBR thread!**
@@ -9,16 +11,22 @@ tbr:
     Mark your books however you like and keep editing that message. At the end of the month I'll read it and award XP: a finished book is worth 1 point, a DNF half a point.
     If you mistype the heading, post the list again.
   long_list: "What a daring TBR! Unfortunately, I can't quite keep pace with you: this list is so long that some of its books might get dropped from the tally. Keeping it under %{limit} characters should help me count them all."
+  dismiss:
+    label: "Dismiss"
+    emoji: "✅"
+    not_owner: "Only the owner of this thread can dismiss that."
   roster:
-    title: "TBR participants: %{month}"
-    line: "- **%{name}** %{thread}"
+    title: "## %{emoji} %{month} TBR participants %{emoji}"
+    line: "- **%{user}:** %{thread}"
+    refresh_emoji: "🔄"
+    closed: "This participant list can no longer be refreshed."
     empty: "Nobody is taking part yet."
     truncated: "- and more..."
   reminder: |-
     A gentle reminder to check your TBR threads and bring your lists up to date: [participants](%{link}).
     Results are tallied %{relative}, on %{time}.
   leaderboard:
-    title: "TBR results: %{month}"
+    title: "## %{emoji} %{month} TBR results %{emoji}"
     intro: "Finishing the whole list is worth %{xp} XP. Well done for trying!"
     line: "**%{place}.** %{user}: %{percent}% (%{read} read, %{dnf} DNF, %{books} listed), +%{xp} XP"
   failure:
@@ -59,6 +67,19 @@ tbr:
       description: "Set the thread that holds participants, reminders and results"
       param_thread: "The masterpost thread in the TBR forum"
       success: "The TBR masterpost is now %{thread}."
+  emoji:
+    group_description: "The month's decoration"
+    set:
+      description: "Set the emoji around a month's titles in the masterpost"
+      param_emoji: "An emoji, or 'none' for the default"
+      success: "%{month} is now decorated with %{emoji}."
+      invalid: "That isn't an emoji I can use."
+  xp:
+    group_description: "TBR rewards"
+    set:
+      description: "Set the XP earned for completing a whole list"
+      param_amount: "XP for 100% success"
+      success: "Completing a whole list is now worth %{xp} XP."
   window:
     group_description: "How long members can join a month"
     set:
@@ -85,6 +106,7 @@ tbr:
       Masterpost: %{masterpost}
       Join window: 3 days before the 1st to %{days} day(s) after it
       Long list warning: %{limit} characters
+      Maximum XP: %{xp}
       Welcome message: %{welcome}
     unset: "not set"
     welcome_default: "built-in text"
@@ -106,5 +128,5 @@ tbr:
       empty: "Nobody has a tracked list for %{month}."
   dryrun:
     description: "Read the lists and show the results without paying or posting"
-    title: "TBR dry run: %{month}"
+    empty: "No list could be read, so nothing would be posted."
     failed: "%{user}: not read (%{error})"

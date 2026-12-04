@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -29,7 +29,9 @@ DEFAULT_CHAR_LIMIT = 3000
 MIN_CHAR_LIMIT = 500
 MAX_CHAR_LIMIT = 20000
 REMINDER_LEAD = timedelta(days=2)
-FULL_SCORE_XP = 500
+DEFAULT_MAX_XP = 500
+MIN_MAX_XP = 1
+MAX_MAX_XP = 100000
 DNF_POINTS = 0.5
 
 STATE_OPEN = "open"
@@ -88,9 +90,9 @@ class Tally:
         """Completion between 0 and 1; a list without books scores 0."""
         return self.points / self.books if self.books else 0.0
 
-    @property
-    def xp(self) -> int:
-        return round(self.score * FULL_SCORE_XP)
+    def xp(self, max_xp: int) -> int:
+        """The share of ``max_xp`` this completion earns."""
+        return round(self.score * max_xp)
 
 
 def tally_books(books: Sequence[Book]) -> Tally:
@@ -194,10 +196,15 @@ class TbrService:
         self.guild_id = guild_id
         # Used to style the embeds the bot posts on its own.
         self.client = client
+        # Build the buttons on the long-list warning and the participant list;
+        # set at startup.
+        self.warning_view: Callable[[], discord.ui.View] | None = None
+        self.roster_view: Callable[[], discord.ui.View] | None = None
         self.forum_channel_id: int | None = None
         self.masterpost_thread_id: int | None = None
         self.join_days = DEFAULT_JOIN_DAYS
         self.char_limit = DEFAULT_CHAR_LIMIT
+        self.max_xp = DEFAULT_MAX_XP
         self.welcome_channel_id: int | None = None
         self.welcome_message_id: int | None = None
         # Serialises tracking changes and the tally against each other.
@@ -217,6 +224,7 @@ class TbrService:
         self.masterpost_thread_id = row.masterpost_thread_id if row else None
         self.join_days = (row.join_days if row else None) or DEFAULT_JOIN_DAYS
         self.char_limit = (row.char_limit if row else None) or DEFAULT_CHAR_LIMIT
+        self.max_xp = (row.max_xp if row else None) or DEFAULT_MAX_XP
         self.welcome_channel_id = row.welcome_channel_id if row else None
         self.welcome_message_id = row.welcome_message_id if row else None
 
@@ -235,6 +243,10 @@ class TbrService:
     async def set_char_limit(self, limit: int) -> None:
         await self._update_settings(char_limit=limit)
         self.char_limit = limit
+
+    async def set_max_xp(self, amount: int) -> None:
+        await self._update_settings(max_xp=amount)
+        self.max_xp = amount
 
     async def set_welcome_message(
         self, channel_id: int | None, message_id: int | None
@@ -303,9 +315,10 @@ class TbrService:
             if row is None:
                 row = TbrEntry(month=month, user_id=user_id)
                 session.add(row)
+            if row.message_id != message_id:
+                row.length_warned = False
             row.thread_id = thread_id
             row.message_id = message_id
-            row.length_warned = False
             if not row.paid:
                 row.books = row.read_books = row.dnf_books = None
             await session.commit()
@@ -341,7 +354,7 @@ class TbrService:
             row = await session.get(TbrEntry, entry_id, with_for_update=True)
             if row is None or row.paid:
                 return None
-            row.xp = tally_of(row).xp
+            row.xp = tally_of(row).xp(self.max_xp)
             row.paid = True
             change = await level_service.add_xp(
                 session,

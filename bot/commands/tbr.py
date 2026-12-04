@@ -7,26 +7,32 @@ from discord import app_commands
 
 from ..client import bot_of
 from ..services.embeds import new_embed, set_transparent_image
+from ..services.booster_react import parse_emoji
 from ..services.reference import fetch_source_message, reference_payload
 from ..services.reset import clock
 from ..services.tbr import (
     MAX_CHAR_LIMIT,
     MAX_JOIN_DAYS,
+    MAX_MAX_XP,
     MIN_CHAR_LIMIT,
     MIN_JOIN_DAYS,
+    MIN_MAX_XP,
     STATE_DONE,
     TbrService,
     parse_month,
 )
 from ..services.tbr_events import (
+    MESSAGE_LIMIT,
     jump_url,
+    leaderboard_embeds,
     month_label,
     fetch_thread,
     preview,
-    ranked_lines,
     remove_tracking,
     retry_failed,
+    roster_month,
     set_tracking,
+    update_roster,
 )
 from ..services.theme_submissions import split_lines
 from ..texts import t
@@ -43,6 +49,12 @@ masterpost_group = app_commands.Group(
     name="masterpost",
     description=t("tbr.masterpost.group_description"),
     parent=tbr_group,
+)
+emoji_group = app_commands.Group(
+    name="emoji", description=t("tbr.emoji.group_description"), parent=tbr_group
+)
+xp_group = app_commands.Group(
+    name="xp", description=t("tbr.xp.group_description"), parent=tbr_group
 )
 window_group = app_commands.Group(
     name="window", description=t("tbr.window.group_description"), parent=tbr_group
@@ -132,6 +144,55 @@ class TbrRetryView(discord.ui.View):
             await _reply(interaction, key, month=month_label(month))
 
 
+class TbrDismissView(discord.ui.View):
+    """Lets a thread's owner delete the long-list warning."""
+
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label=t("tbr.dismiss.label"),
+        emoji=t("tbr.dismiss.emoji"),
+        style=discord.ButtonStyle.secondary,
+        custom_id="tbr:dismiss_warning",
+    )
+    async def dismiss(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        owner_id = getattr(interaction.channel, "owner_id", None)
+        if interaction.user.id != owner_id:
+            await _reply(interaction, "tbr.dismiss.not_owner")
+            return
+        await interaction.response.defer()
+        try:
+            await interaction.message.delete()
+        except discord.NotFound:
+            pass
+
+
+class TbrRosterView(discord.ui.View):
+    """The refresh button under a month's participant list."""
+
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        emoji=t("tbr.roster.refresh_emoji"),
+        style=discord.ButtonStyle.secondary,
+        custom_id="tbr:refresh_roster",
+    )
+    async def refresh(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        service = _service(interaction)
+        month = await roster_month(service, interaction.message.id)
+        if month is None:
+            await _reply(interaction, "tbr.roster.closed")
+            return
+        await interaction.response.defer()
+        await update_roster(interaction.guild, service, month)
+
+
 @channel_group.command(name="set", description=t("tbr.channel.set.description"))
 @app_commands.describe(forum=t("tbr.channel.set.param_forum"))
 async def set_channel(
@@ -187,6 +248,51 @@ async def set_welcome(interaction: discord.Interaction, message: str) -> None:
     )
 
 
+@emoji_group.command(name="set", description=t("tbr.emoji.set.description"))
+@app_commands.describe(
+    emoji=t("tbr.emoji.set.param_emoji"), month=t("tbr.entry.param_month")
+)
+async def set_emoji(
+    interaction: discord.Interaction, emoji: str, month: str | None = None
+) -> None:
+    if not await require_admin(interaction):
+        return
+    raw: str | None = emoji.strip()
+    if raw.lower() == CLEAR:
+        raw = None
+    else:
+        try:
+            parse_emoji(raw)
+        except ValueError:
+            await _reply(interaction, "tbr.emoji.set.invalid")
+            return
+    target_month = await _month_argument(interaction, month)
+    if target_month is None or await _is_closed(interaction, target_month):
+        return
+    service = _service(interaction)
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await service.update_month(target_month, emoji=raw)
+    await update_roster(interaction.guild, service, target_month)
+    await _reply(
+        interaction,
+        "tbr.emoji.set.success",
+        month=month_label(target_month),
+        emoji=raw or t("tbr.default_emoji"),
+    )
+
+
+@xp_group.command(name="set", description=t("tbr.xp.set.description"))
+@app_commands.describe(amount=t("tbr.xp.set.param_amount"))
+async def set_xp(
+    interaction: discord.Interaction,
+    amount: app_commands.Range[int, MIN_MAX_XP, MAX_MAX_XP],
+) -> None:
+    if not await require_admin(interaction):
+        return
+    await _service(interaction).set_max_xp(amount)
+    await _reply(interaction, "tbr.xp.set.success", xp=amount)
+
+
 @window_group.command(name="set", description=t("tbr.window.set.description"))
 @app_commands.describe(days=t("tbr.window.set.param_days"))
 async def set_window(
@@ -226,6 +332,7 @@ async def view(interaction: discord.Interaction) -> None:
         else unset,
         days=service.join_days,
         limit=service.char_limit,
+        xp=service.max_xp,
         welcome=jump_url(
             interaction.guild_id,
             service.welcome_channel_id,
@@ -359,18 +466,29 @@ async def dryrun(interaction: discord.Interaction, month: str | None = None) -> 
             interaction, "tbr.entry.list.empty", month=month_label(target_month)
         )
         return
-    lines = ranked_lines(
-        [(r.entry.user_id, r.tally) for r in readings if r.tally is not None]
-    ) + [
+    results = [
+        (r.entry.user_id, r.tally, r.tally.xp(bot.tbr.max_xp))
+        for r in readings
+        if r.tally is not None
+    ]
+    row = await bot.tbr.month(target_month)
+    # Ephemeral followups only: a dry run must not show anything to members.
+    # Each embed is sent on its own, exactly as the tally posts them.
+    if results:
+        for embed in leaderboard_embeds(
+            bot,
+            target_month,
+            results,
+            max_xp=bot.tbr.max_xp,
+            emoji=row.emoji if row else None,
+        ):
+            await interaction.followup.send(embed=embed, ephemeral=True)
+    else:
+        await _reply(interaction, "tbr.dryrun.empty")
+    failures = [
         t("tbr.dryrun.failed", user=f"<@{r.entry.user_id}>", error=r.error)
         for r in readings
         if r.error is not None
     ]
-    # Ephemeral followups only: a dry run must not show anything to members.
-    for block in split_lines(lines, 3500):
-        embed = new_embed(
-            interaction.client,
-            title=t("tbr.dryrun.title", month=month_label(target_month)),
-            description=block,
-        )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+    for block in split_lines(failures, MESSAGE_LIMIT):
+        await interaction.followup.send(block, ephemeral=True)

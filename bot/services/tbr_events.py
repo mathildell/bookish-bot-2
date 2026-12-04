@@ -19,7 +19,6 @@ from .members import resolve_member_lookups
 from .reference import fetch_source_message, repost_and_pin
 from .reset import utcnow
 from .tbr import (
-    FULL_SCORE_XP,
     REMINDER_LEAD,
     STATE_DONE,
     STATE_FAILED,
@@ -41,6 +40,7 @@ logger = logging.getLogger("bh2.tbr")
 
 MESSAGE_LIMIT = 2000
 ROSTER_EMBED_LIMIT = 2500
+RESULT_EMBED_LIMIT = 3500
 ROSTER_MAX_EMBEDS = 2
 ARCHIVED_SCAN_LIMIT = 100
 
@@ -168,22 +168,29 @@ async def _check_length(
     message: discord.Message | discord.PartialMessage,
     content: str,
 ) -> None:
-    """Warn the owner each time their list grows past the length limit."""
+    """Flag a list while it is over the length limit.
+
+    The reaction stays for as long as the list is too long; the owner is only
+    messaged when it crosses the limit.
+    """
     too_long = len(content) > service.char_limit
-    if too_long == bool(entry.length_warned):
+    emoji = t("tbr.long_list_emoji")
+    try:
+        if too_long:
+            await message.add_reaction(emoji)
+            if not entry.length_warned:
+                await message.reply(
+                    t("tbr.long_list", limit=service.char_limit),
+                    mention_author=True,
+                    view=service.warning_view() if service.warning_view else None,
+                )
+        elif entry.length_warned:
+            await message.remove_reaction(emoji, service.client.user)
+    except discord.HTTPException:
+        logger.warning("Could not flag TBR list %s", message.id, exc_info=True)
         return
-    if too_long:
-        try:
-            await message.reply(
-                t("tbr.long_list", limit=service.char_limit),
-                mention_author=True,
-            )
-        except discord.HTTPException:
-            logger.warning(
-                "Could not warn about TBR list %s", message.id, exc_info=True
-            )
-            return
-    await service.set_length_warned(entry.id, too_long)
+    if too_long != bool(entry.length_warned):
+        await service.set_length_warned(entry.id, too_long)
 
 
 async def _mark_tracked(
@@ -201,11 +208,14 @@ async def _mark_tracked(
 async def _unmark(guild: discord.Guild, entry: TbrEntry) -> None:
     try:
         thread = await fetch_thread(guild, entry.thread_id)
-        if thread is not None:
-            message = thread.get_partial_message(entry.message_id)
-            await message.remove_reaction(t("tbr.tracking_emoji"), guild.me)
+        if thread is None:
+            return
+        message = thread.get_partial_message(entry.message_id)
+        await message.remove_reaction(t("tbr.tracking_emoji"), guild.me)
+        if entry.length_warned:
+            await message.remove_reaction(t("tbr.long_list_emoji"), guild.me)
     except discord.HTTPException:
-        logger.debug("Could not remove the TBR reaction", exc_info=True)
+        logger.debug("Could not remove the TBR reactions", exc_info=True)
 
 
 async def _track(
@@ -335,34 +345,18 @@ async def handle_edited_message(
             )
 
 
-def roster_embeds(
-    client: discord.Client,
-    month: str,
-    entries: list[TbrEntry],
-    names: dict[int, str],
+def _heading(key: str, month: str, emoji: str | None) -> str:
+    # A heading in the description, because custom emojis do not render in
+    # embed titles.
+    return t(key, month=month_label(month), emoji=emoji or t("tbr.default_emoji"))
+
+
+def _titled_embeds(
+    client: discord.Client, heading: str, blocks: list[str]
 ) -> list[discord.Embed]:
-    lines = sorted(
-        (
-            t(
-                "tbr.roster.line",
-                name=names.get(entry.user_id, f"<@{entry.user_id}>"),
-                thread=f"<#{entry.thread_id}>",
-            )
-            for entry in entries
-        ),
-        key=str.casefold,
-    ) or [t("tbr.roster.empty")]
-    blocks = split_lines(lines, ROSTER_EMBED_LIMIT)
-    if len(blocks) > ROSTER_MAX_EMBEDS:
-        blocks = blocks[:ROSTER_MAX_EMBEDS]
-        blocks[-1] += "\n" + t("tbr.roster.truncated")
     embeds = [
         new_embed(
-            client,
-            title=t("tbr.roster.title", month=month_label(month))
-            if index == 0
-            else None,
-            description=block,
+            client, description=f"{heading}\n{block}" if index == 0 else block
         )
         for index, block in enumerate(blocks)
     ]
@@ -371,13 +365,25 @@ def roster_embeds(
     return embeds
 
 
-async def _names(guild: discord.Guild, user_ids: list[int]) -> dict[int, str]:
-    lookups = await resolve_member_lookups(guild, user_ids)
-    return {
-        user_id: lookup.member.display_name
-        for user_id, lookup in zip(user_ids, lookups)
-        if lookup.member is not None
-    }
+def roster_embeds(
+    client: discord.Client,
+    month: str,
+    entries: list[TbrEntry],
+    emoji: str | None = None,
+) -> list[discord.Embed]:
+    lines = [
+        t(
+            "tbr.roster.line",
+            user=f"<@{entry.user_id}>",
+            thread=f"<#{entry.thread_id}>",
+        )
+        for entry in entries
+    ] or [t("tbr.roster.empty")]
+    blocks = split_lines(lines, ROSTER_EMBED_LIMIT)
+    if len(blocks) > ROSTER_MAX_EMBEDS:
+        blocks = blocks[:ROSTER_MAX_EMBEDS]
+        blocks[-1] += "\n" + t("tbr.roster.truncated")
+    return _titled_embeds(client, _heading("tbr.roster.title", month, emoji), blocks)
 
 
 async def refresh_roster(
@@ -386,28 +392,59 @@ async def refresh_roster(
     """Create or update the month's pinned participant list in the masterpost."""
     thread = await _open_masterpost(guild, service)
     row = await service.month(month)
-    if thread is None or row is None:
+    if thread is None or row is None or row.state == STATE_DONE:
         return
     entries = await service.entries(month)
     if not entries and row.roster_message_id is None:
         return
-    names = await _names(guild, [entry.user_id for entry in entries])
-    embeds = roster_embeds(service.client, month, entries, names)
+    embeds = roster_embeds(service.client, month, entries, row.emoji)
+    view = service.roster_view() if service.roster_view else None
     try:
         if row.roster_message_id is not None:
             try:
                 await thread.get_partial_message(row.roster_message_id).edit(
-                    embeds=embeds
+                    embeds=embeds, view=view
                 )
                 return
             except discord.NotFound:
                 pass
-        message = await thread.send(embeds=embeds)
+        message = await thread.send(embeds=embeds, view=view)
     except discord.HTTPException:
         logger.warning("Could not update the TBR participant list", exc_info=True)
         return
     await service.update_month(month, roster_message_id=message.id)
     await _pin(message)
+
+
+async def roster_month(service: TbrService, message_id: int) -> str | None:
+    """The unfinished month whose participant list is ``message_id``."""
+    for row in await service.unfinished_months():
+        if row.roster_message_id == message_id:
+            return row.month
+    return None
+
+
+async def update_roster(
+    guild: discord.Guild, service: TbrService, month: str
+) -> None:
+    async with service.lock:
+        await refresh_roster(guild, service, month)
+
+
+async def _delete_roster(
+    thread: discord.Thread, service: TbrService, month: str
+) -> None:
+    row = await service.month(month)
+    if row is None or row.roster_message_id is None:
+        return
+    try:
+        await thread.get_partial_message(row.roster_message_id).delete()
+    except discord.NotFound:
+        pass
+    except discord.HTTPException:
+        logger.warning("Could not delete the TBR participant list", exc_info=True)
+        return
+    await service.update_month(month, roster_message_id=None)
 
 
 def reminder_messages(user_ids: list[int], *, link: str, when: datetime) -> list[str]:
@@ -503,23 +540,32 @@ async def preview(
     guild: discord.Guild, service: TbrService, reader: TbrReader, month: str
 ) -> list[Reading]:
     """Read every list of a month without storing, paying or posting."""
+    entries = await service.entries(month)
+    lookups = await resolve_member_lookups(
+        guild, [entry.user_id for entry in entries]
+    )
     readings = []
-    for entry in await service.entries(month):
+    for entry, lookup in zip(entries, lookups):
+        if lookup.absent and not entry.paid:
+            continue
         reading = await _read_entry(guild, service, reader, entry, persist=False)
         if reading is not None:
             readings.append(reading)
     return readings
 
 
-def ranked_lines(results: list[tuple[int, Tally]]) -> list[str]:
-    """Leaderboard rows, best completion first; ties share a place."""
+def ranked_lines(results: list[tuple[int, Tally, int]]) -> list[str]:
+    """Leaderboard rows from ``(user_id, tally, xp)``, best completion first.
+
+    Ties share a place.
+    """
     ordered = sorted(
         results, key=lambda item: (-item[1].score, -item[1].points, item[0])
     )
     lines: list[str] = []
     place = 0
     previous: tuple[float, float] | None = None
-    for index, (user_id, tally) in enumerate(ordered, start=1):
+    for index, (user_id, tally, xp) in enumerate(ordered, start=1):
         key = (tally.score, tally.points)
         if key != previous:
             place, previous = index, key
@@ -532,32 +578,26 @@ def ranked_lines(results: list[tuple[int, Tally]]) -> list[str]:
                 read=tally.read,
                 dnf=tally.dnf,
                 books=tally.books,
-                xp=tally.xp,
+                xp=xp,
             )
         )
     return lines
 
 
 def leaderboard_embeds(
-    client: discord.Client, month: str, results: list[tuple[int, Tally]]
+    client: discord.Client,
+    month: str,
+    results: list[tuple[int, Tally, int]],
+    *,
+    max_xp: int,
+    emoji: str | None = None,
 ) -> list[discord.Embed]:
-    embeds = [
-        new_embed(
-            client,
-            title=t("tbr.leaderboard.title", month=month_label(month))
-            if index == 0
-            else None,
-            description=(
-                t("tbr.leaderboard.intro", xp=FULL_SCORE_XP) + "\n\n" + block
-                if index == 0
-                else block
-            ),
-        )
-        for index, block in enumerate(split_lines(ranked_lines(results), 3500))
-    ]
-    for embed in embeds:
-        set_transparent_image(embed, client)
-    return embeds
+    blocks = split_lines(ranked_lines(results), RESULT_EMBED_LIMIT)
+    if blocks:
+        blocks[0] = t("tbr.leaderboard.intro", xp=max_xp) + "\n\n" + blocks[0]
+    return _titled_embeds(
+        client, _heading("tbr.leaderboard.title", month, emoji), blocks
+    )
 
 
 async def _alert_failure(
@@ -648,16 +688,19 @@ async def run_tally(
                 level_ups.append((member, change.new_level))
 
         results = [
-            (entry.user_id, tally_of(entry))
+            (entry.user_id, tally_of(entry), entry.xp or 0)
             for entry in await service.entries(month)
         ]
         if results:
             try:
-                for embed in leaderboard_embeds(client, month, results):
+                for embed in leaderboard_embeds(
+                    client, month, results, max_xp=service.max_xp, emoji=row.emoji
+                ):
                     await masterpost.send(embed=embed)
             except discord.HTTPException:
                 logger.warning("Could not post the TBR leaderboard", exc_info=True)
                 return False
+        await _delete_roster(masterpost, service, month)
         await service.update_month(month, state=STATE_DONE)
         for member, level in level_ups:
             await announce_level_up(masterpost, member, level)
@@ -724,6 +767,10 @@ async def catch_up(
 ) -> None:
     """Track lists posted while the bot was offline."""
     now = now or utcnow()
+    # Brings participant lists up to date with how they are currently drawn.
+    for row in await service.unfinished_months():
+        if row.roster_message_id is not None:
+            await update_roster(guild, service, row.month)
     months = months_in_play(now)
     for thread in await _member_threads(guild, service):
         for month in months:

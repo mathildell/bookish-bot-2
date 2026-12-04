@@ -696,12 +696,16 @@ configured number of days after it (default 7). Only the first list of a month
 counts; the bot reacts to it, and if it is deleted the next qualifying message
 takes over. Edits are not watched for new headings, but a tracked list that is
 edited past the length limit gets the long-list warning (again only if it was
-shortened below the limit in between).
+shortened below the limit in between). The warning has a Dismiss button that
+only the thread owner can use to delete it. While the list is over the limit it
+also carries a ⚠️ reaction, removed once an edit brings it back under.
 
-The masterpost thread holds a pinned participant list per month. Two days before
+The masterpost thread holds a pinned participant list per month, titled with
+the month's emoji (`/tbr emoji set`, 📚 while unset) and carrying a 🔄 button
+that redraws it. The list is deleted when the month's results are posted. Two days before
 the end of the month the bot pings the participants there. At the daily reset on
 the 1st the chatbot's utility model reads every list: a finished book is worth 1
-point, a DNF 0.5, anything else 0. Members earn 500 XP times the share of points
+point, a DNF 0.5, anything else 0. Members earn the maximum XP (`/tbr xp set`, default 500) times the share of points
 and a leaderboard of everyone is posted in the masterpost. If a list cannot be
 read (model down or chatbot off) nobody is paid yet; the updates channel gets an
 alert with a Retry button. Members who leave, or whose thread is deleted, are
@@ -711,6 +715,8 @@ dropped from unfinished months.
 /tbr channel set forum:
 /tbr masterpost set thread:
 /tbr welcome set message:
+/tbr emoji set emoji: [month:]
+/tbr xp set amount:
 /tbr window set days:
 /tbr limit set characters:
 /tbr view
@@ -722,7 +728,8 @@ dropped from unfinished months.
 **Permissions:** 🔒 Admin
 
 `entry set` tracks a specific message (for example after a mistyped heading),
-`dryrun` shows what the model reads without paying or posting, and `limit` sets
+`dryrun` shows you, privately, the results post exactly as the tally would publish
+it (plus any list that could not be read), without paying or posting, and `limit` sets
 the list length above which the owner is warned it may be cut off (default
 3000 characters). `month` is a month name or `YYYY-MM`.
 
