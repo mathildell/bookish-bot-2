@@ -16,12 +16,15 @@ tbr:
     not_owner: "Only the owner of this thread can dismiss that."
   roster:
     title: "## %{emoji} %{month} participants %{emoji2}"
-    line: "- **%{user} —** [monthly planning](%{link})"
+    line: "- **%{user} —** [current planning](%{link})"
     empty: "Nobody is taking part yet."
     truncated: "- and more..."
-  reminder: |-
-    Reminder to check your TBR threads and update your respective lists! Check out the [masterpost](%{link}) 📋
-    Results will be tallied %{relative}, on %{time}.
+  reminder:
+    title: "The end of the month is approaching"
+    content: |-
+      Reminder to check your TBR threads and update your respective lists! Check out the [masterpost 📋](%{link})
+      Results will be tallied %{relative}, on %{time}.
+      ### The following are the current stats:
   progress:
     counted: "(%{read}/%{books} read, plus %{dnf} DNF)"
     unknown: "(couldn't be counted yet)"

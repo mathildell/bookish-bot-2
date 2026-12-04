@@ -403,11 +403,12 @@ def _heading(key: str, month: str, emoji: str | None, emoji2: str | None) -> str
 
 
 def _titled_embeds(
-    client: discord.Client, heading: str, blocks: list[str]
+    client: discord.Client, heading: str, blocks: list[str], title: str | None
 ) -> list[discord.Embed]:
     embeds = [
         new_embed(
-            client, description=f"{heading}\n{block}" if index == 0 else block
+            client, title=title,
+            description=f"{heading}\n{block}" if index == 0 else block
         )
         for index, block in enumerate(blocks)
     ]
@@ -528,9 +529,9 @@ def reminder_messages(
 ) -> list[dict]:
     """The reminder as ``send`` arguments: pings as text, progress in embeds."""
     intro = t(
-        "tbr.reminder",
+        "tbr.reminder.content",
         link=link,
-        time=_timestamp(when, "F"),
+        time=_timestamp(when, "f"),
         relative=_timestamp(when, "R"),
     )
     lines = [
@@ -538,8 +539,9 @@ def reminder_messages(
         for reading in readings
     ]
     embeds = _titled_embeds(
-        client, f"{intro}\n", split_lines(lines, ROSTER_EMBED_LIMIT)
+        client, f"{intro}\n", split_lines(lines, ROSTER_EMBED_LIMIT), t("tbr.reminder.title")
     )
+
     pings = [""]
     for reading in readings:
         mention = f"<@{reading.entry.user_id}>"
