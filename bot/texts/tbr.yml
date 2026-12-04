@@ -20,7 +20,7 @@ tbr:
     empty: "Nobody is taking part yet."
     truncated: "- and more..."
   reminder:
-    title: "The end of the month is approaching"
+    title: "The end of the month is approaching!"
     content: |-
       Reminder to check your TBR threads and update your respective lists! Check out the [masterpost 📋](%{link})
       Results will be tallied %{relative}, on %{time}.

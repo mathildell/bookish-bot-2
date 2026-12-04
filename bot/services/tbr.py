@@ -190,6 +190,10 @@ def heading_months(content: str) -> list[int]:
     return months
 
 
+def has_heading(content: str, month: str) -> bool:
+    return int(month[5:]) in heading_months(content)
+
+
 def list_month(content: str, posted_at: datetime, join_days: int) -> str | None:
     """The month a message is a TBR list for, if it was posted in its window."""
     for number in heading_months(content):
@@ -266,6 +270,8 @@ class TbrService:
         self.welcome_channel_id: int | None = None
         self.welcome_message_id: int | None = None
         self.custom_tracking_emoji: str | None = None
+        # Lists dropped for losing their heading, taken back if an edit restores it.
+        self.lapsed: set[int] = set()
         # Serialises tracking changes and the tally against each other.
         self.lock = asyncio.Lock()
 
@@ -367,7 +373,13 @@ class TbrService:
         return await self._select_entries(TbrEntry.user_id == user_id)
 
     async def save_entry(
-        self, month: str, user_id: int, *, thread_id: int, message_id: int
+        self,
+        month: str,
+        user_id: int,
+        *,
+        thread_id: int,
+        message_id: int,
+        heading_tracked: bool = True,
     ) -> None:
         """Track a list, replacing the member's previous one for the month."""
         async with session_scope() as session:
@@ -387,9 +399,17 @@ class TbrService:
                 row.length_warned = False
             row.thread_id = thread_id
             row.message_id = message_id
+            row.heading_tracked = heading_tracked
             if not row.paid:
                 row.books = row.read_books = row.dnf_books = None
             await session.commit()
+
+    async def set_heading_tracked(self, entry_id: int) -> None:
+        async with session_scope() as session:
+            row = await session.get(TbrEntry, entry_id)
+            if row is not None:
+                row.heading_tracked = True
+                await session.commit()
 
     async def set_length_warned(self, entry_id: int, warned: bool) -> None:
         async with session_scope() as session:

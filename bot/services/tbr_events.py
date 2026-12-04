@@ -29,6 +29,7 @@ from .tbr import (
     Tally,
     TbrService,
     first_day,
+    has_heading,
     join_window,
     list_month,
     months_in_play,
@@ -122,6 +123,16 @@ async def _pin(message: discord.Message) -> None:
         logger.warning("Could not pin message %s", message.id, exc_info=True)
 
 
+async def _open_thread(
+    guild: discord.Guild, thread_id: int
+) -> discord.Thread | None:
+    """A member thread, unarchived so its messages can be reacted to and pinned."""
+    thread = await fetch_thread(guild, thread_id)
+    if thread is not None and thread.archived:
+        await thread.edit(archived=False)
+    return thread
+
+
 def welcome_text(service: TbrService) -> str:
     """The built-in welcome, used while no message has been chosen."""
     return t("tbr.welcome", emoji=service.tracking_emoji, days=service.join_days)
@@ -204,17 +215,33 @@ async def _mark_tracked(
     service: TbrService, month: str, user_id: int, message: discord.Message
 ) -> None:
     try:
+        if getattr(message.channel, "archived", False):
+            await message.channel.edit(archived=False)
         await message.add_reaction(service.tracking_emoji)
     except discord.HTTPException:
         logger.warning("Could not mark TBR list %s", message.id, exc_info=True)
+    await _pin(message)
     entry = await service.entry(month, user_id)
     if entry is not None:
         await _check_length(service, entry, message, message.content)
 
 
+async def _unpin_list(guild: discord.Guild, entry: TbrEntry) -> None:
+    try:
+        thread = await _open_thread(guild, entry.thread_id)
+        if thread is not None:
+            await thread.get_partial_message(entry.message_id).unpin()
+    except discord.NotFound:
+        pass
+    except discord.HTTPException:
+        logger.warning("Could not unpin TBR list %s", entry.message_id, exc_info=True)
+
+
 async def _unmark(
     guild: discord.Guild, service: TbrService, entry: TbrEntry
 ) -> None:
+    """Take the pin and the bot's reactions off a list it stops tracking."""
+    await _unpin_list(guild, entry)
     try:
         thread = await fetch_thread(guild, entry.thread_id)
         if thread is None:
@@ -227,15 +254,59 @@ async def _unmark(
         logger.debug("Could not remove the TBR reactions", exc_info=True)
 
 
+def _lost_heading(entry: TbrEntry, content: str) -> bool:
+    return bool(entry.heading_tracked) and not has_heading(content, entry.month)
+
+
+async def _lapse(
+    guild: discord.Guild,
+    service: TbrService,
+    thread: discord.Thread,
+    entry: TbrEntry,
+) -> None:
+    """Stop tracking a list that lost its heading, moving on to any other one."""
+    await _replacement(thread, service, entry)
+    await _unmark(guild, service, entry)
+    service.lapsed.add(entry.message_id)
+    await refresh_roster(guild, service, entry.month)
+
+
+async def check_tracked_lists(guild: discord.Guild, service: TbrService) -> None:
+    """Catch up on lists of unfinished months: lost headings and missing pins."""
+    async with service.lock:
+        for row in await service.unfinished_months():
+            for entry in await service.entries(row.month):
+                try:
+                    thread = await fetch_thread(guild, entry.thread_id)
+                    if thread is None:
+                        continue
+                    message = await thread.fetch_message(entry.message_id)
+                    if _lost_heading(entry, message.content):
+                        await _lapse(guild, service, thread, entry)
+                        continue
+                    if entry.heading_tracked is None and has_heading(
+                        message.content, entry.month
+                    ):
+                        await service.set_heading_tracked(entry.id)
+                    if not message.pinned:
+                        if thread.archived:
+                            await thread.edit(archived=False)
+                        await message.pin()
+                except discord.NotFound:
+                    continue
+                except discord.HTTPException:
+                    logger.warning(
+                        "Could not check TBR list %s", entry.message_id, exc_info=True
+                    )
+
+
 async def _swap_mark(
     guild: discord.Guild, entry: TbrEntry, old: str, new: str
 ) -> bool:
     try:
-        thread = await fetch_thread(guild, entry.thread_id)
+        thread = await _open_thread(guild, entry.thread_id)
         if thread is None:
             return False
-        if thread.archived:
-            await thread.edit(archived=False)
         message = thread.get_partial_message(entry.message_id)
         await message.add_reaction(new)
         await message.remove_reaction(old, guild.me)
@@ -276,8 +347,13 @@ async def _track(
     message: discord.Message,
 ) -> None:
     await service.save_entry(
-        month, user_id, thread_id=message.channel.id, message_id=message.id
+        month,
+        user_id,
+        thread_id=message.channel.id,
+        message_id=message.id,
+        heading_tracked=has_heading(message.content, month),
     )
+    service.lapsed.discard(message.id)
     await _mark_tracked(service, month, user_id, message)
     await refresh_roster(guild, service, month)
 
@@ -337,6 +413,7 @@ async def drop_entries(
         months = set()
         for entry in entries:
             if not entry.paid:
+                await _unmark(guild, service, entry)
                 await service.delete_entry(entry.id)
                 months.add(entry.month)
         for month in sorted(months):
@@ -376,19 +453,22 @@ async def handle_deleted_message(
 async def handle_edited_message(
     guild: discord.Guild, service: TbrService, message_id: int, content: str
 ) -> None:
-    """Check the length of a tracked list again after it was edited."""
+    """Check that an edited list still qualifies, and its length."""
     async with service.lock:
         for entry in await service.entries_for_message(message_id):
             if entry.paid:
                 continue
             try:
                 thread = await fetch_thread(guild, entry.thread_id)
+                if thread is None:
+                    continue
+                if _lost_heading(entry, content):
+                    await _lapse(guild, service, thread, entry)
+                    continue
             except discord.HTTPException:
                 logger.warning(
-                    "Could not open TBR thread %s", entry.thread_id, exc_info=True
+                    "Could not check TBR thread %s", entry.thread_id, exc_info=True
                 )
-                continue
-            if thread is None:
                 continue
             await _check_length(
                 service, entry, thread.get_partial_message(message_id), content
@@ -403,7 +483,7 @@ def _heading(key: str, month: str, emoji: str | None, emoji2: str | None) -> str
 
 
 def _titled_embeds(
-    client: discord.Client, heading: str, blocks: list[str], title: str | None
+    client: discord.Client, heading: str, blocks: list[str], title: str | None = None
 ) -> list[discord.Embed]:
     embeds = [
         new_embed(
@@ -874,6 +954,7 @@ async def run_tally(
         failures = []
         for entry, lookup in zip(entries, lookups):
             if lookup.absent and not entry.paid:
+                await _unmark(guild, service, entry)
                 await service.delete_entry(entry.id)
             elif entry.books is None:
                 reading = await _read_entry(
@@ -919,6 +1000,8 @@ async def run_tally(
                 logger.warning("Could not post the TBR leaderboard", exc_info=True)
                 return False
         await _unpin_roster(masterpost, service, month)
+        for entry in await service.entries(month):
+            await _unpin_list(guild, entry)
         await service.update_month(month, state=STATE_DONE)
         for member, level in level_ups:
             await announce_level_up(masterpost, member, level)
@@ -1013,3 +1096,4 @@ async def catch_up(
                 logger.warning(
                     "Could not scan TBR thread %s", thread.id, exc_info=True
                 )
+    await check_tracked_lists(guild, service)

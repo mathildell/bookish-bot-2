@@ -1176,6 +1176,9 @@ class TbrEntry(Base):
     xp_frozen: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"
     )
+    # Whether losing the month heading ends tracking; false for a list an admin
+    # tracked without one, null for rows older than this column.
+    heading_tracked: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Whether the owner was told the list is currently over the length limit.
     length_warned: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"

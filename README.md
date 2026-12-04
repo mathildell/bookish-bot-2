@@ -694,11 +694,15 @@ when the thread owner posts it with the month, in full or abbreviated, in a
 heading (a line starting with `#`, `##` or `###` and a space, for example `##
 March`; no other wording is required) between 3 days before the 1st and the
 configured number of days after it (default 7). Only the first list of a month
-counts; the bot reacts to it (`/tbr emoji set kind: tracking`, which also moves
-the reaction on lists already tracked; `emoji: none` restores the default), and
-if it is deleted the next qualifying message takes over. Edits are not watched
-for new headings, but a tracked list that is edited past the length limit gets
-the long-list warning (again only if it was shortened below the limit in
+counts; the bot pins it in the thread (unpinning it if tracking moves or stops,
+and once its month is tallied) and reacts to it (`/tbr emoji set kind:
+tracking`, which also moves the reaction on lists already tracked; `emoji: none`
+restores the default), and if it is deleted the next qualifying message takes
+over. A tracked list edited to lose its month heading is dropped for the next
+qualifying one, if any, and taken back if a later edit restores the heading
+(lists an admin tracked without a heading are exempt). Other edits are not
+watched for new headings. A tracked list that is edited past the length limit
+gets the long-list warning (again only if it was shortened below the limit in
 between). The warning has a Dismiss button that only the thread owner can use to
 delete it. While the list is over the limit it also carries a ⚠️ reaction,
 removed once an edit brings it back under.

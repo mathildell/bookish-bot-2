@@ -238,7 +238,7 @@ class ReminderTests(unittest.TestCase):
         )
         self.assertEqual(message["content"], "<@1> <@2>")
         text = message["embed"].description
-        self.assertIn("<t:1798783200:F>", text)
+        self.assertIn("<t:1798783200:f>", text)
         self.assertIn("/channels/1/2/3", text)
         self.assertIn("(2/4 read, plus 1 DNF)", text)
         self.assertIn("(couldn't be counted yet)", text)
@@ -364,7 +364,10 @@ class TallyTests(unittest.TestCase):
 
         alert = AsyncMock()
         self.redraw = AsyncMock()
-        with patch.object(
+        self.unpin, self.unmark = AsyncMock(), AsyncMock()
+        with patch.object(tbr_events, "_unpin_list", self.unpin), patch.object(
+            tbr_events, "_unmark", self.unmark
+        ), patch.object(
             tbr_events, "_open_masterpost", AsyncMock(return_value=masterpost)
         ), patch.object(tbr_events, "_read_entry", read), patch.object(
             tbr_events, "refresh_roster", self.redraw
@@ -409,6 +412,8 @@ class TallyTests(unittest.TestCase):
         masterpost.send.assert_awaited_once()
         self.roster.unpin.assert_awaited_once()
         self.roster.delete.assert_not_awaited()
+        self.unmark.assert_awaited_once()
+        self.unpin.assert_awaited_once_with(None, entries[0])
         self.redraw.assert_awaited_once_with(None, service, "2027-01")
         done, masterpost, _ = self._run(service, readings)
         self.assertEqual(service.payments, [1])
@@ -499,6 +504,83 @@ class DismissWarningTests(unittest.TestCase):
         interaction = self._click(2)
         interaction.message.delete.assert_not_awaited()
         interaction.response.send_message.assert_awaited_once()
+
+
+class ListPinTests(unittest.TestCase):
+    def test_a_tracked_list_is_pinned(self) -> None:
+        service = tbr_service.TbrService(guild_id=1)
+        service.entry = AsyncMock(return_value=None)
+        message = SimpleNamespace(
+            id=1, channel=None, add_reaction=AsyncMock(), pin=AsyncMock()
+        )
+        asyncio.run(tbr_events._mark_tracked(service, "2026-12", 1, message))
+        message.pin.assert_awaited_once()
+
+    def test_dropping_a_list_unpins_it_even_in_an_archived_thread(self) -> None:
+        service = tbr_service.TbrService(guild_id=1)
+        message = SimpleNamespace(unpin=AsyncMock(), remove_reaction=AsyncMock())
+        thread = SimpleNamespace(
+            archived=True, edit=AsyncMock(), get_partial_message=lambda _: message
+        )
+        entry = SimpleNamespace(thread_id=1, message_id=2, length_warned=False)
+        with patch.object(tbr_events, "fetch_thread", AsyncMock(return_value=thread)):
+            asyncio.run(
+                tbr_events._unmark(SimpleNamespace(me=object()), service, entry)
+            )
+        thread.edit.assert_awaited_with(archived=False)
+        message.unpin.assert_awaited_once()
+        message.remove_reaction.assert_awaited_once()
+
+    def test_missing_pins_are_restored_without_repinning(self) -> None:
+        service = _FakeService([_entry(1), _entry(2)])
+        service.unfinished_months = AsyncMock(return_value=[service.row])
+        service.set_heading_tracked = AsyncMock()
+        for entry in service.rows.values():
+            entry.heading_tracked = None
+        messages = {
+            1: SimpleNamespace(content="## December", pinned=True, pin=AsyncMock()),
+            2: SimpleNamespace(content="no heading", pinned=False, pin=AsyncMock()),
+        }
+        thread = SimpleNamespace(
+            archived=False,
+            fetch_message=AsyncMock(side_effect=lambda i: messages[i]),
+        )
+        with patch.object(tbr_events, "fetch_thread", AsyncMock(return_value=thread)):
+            asyncio.run(tbr_events.check_tracked_lists(None, service))
+        messages[1].pin.assert_not_awaited()
+        messages[2].pin.assert_awaited_once()
+        # Older rows are only held to the heading once seen with one.
+        service.set_heading_tracked.assert_awaited_once_with(1)
+
+    def _edit(self, content, heading_tracked):
+        entry = _entry(1)
+        entry.paid, entry.heading_tracked = False, heading_tracked
+        entry.month, entry.message_id = "2026-12", 5
+        service = _FakeService([entry])
+        service.entries_for_message = AsyncMock(return_value=[entry])
+        replace, unmark, length = AsyncMock(), AsyncMock(), AsyncMock()
+        thread = SimpleNamespace(get_partial_message=lambda _: None)
+        with patch.object(
+            tbr_events, "fetch_thread", AsyncMock(return_value=thread)
+        ), patch.object(tbr_events, "_replacement", replace), patch.object(
+            tbr_events, "_unmark", unmark
+        ), patch.object(tbr_events, "_check_length", length), patch.object(
+            tbr_events, "refresh_roster", AsyncMock()
+        ):
+            asyncio.run(tbr_events.handle_edited_message(None, service, 5, content))
+        return service, unmark, length
+
+    def test_an_edit_that_removes_the_heading_unpins_the_list(self) -> None:
+        service, unmark, length = self._edit("# my books", True)
+        unmark.assert_awaited_once()
+        length.assert_not_awaited()
+        self.assertEqual(service.lapsed, {5})
+
+    def test_other_edits_and_forced_lists_stay_tracked(self) -> None:
+        for content, tracked in (("## December\nmore", True), ("books", False)):
+            service, unmark, length = self._edit(content, tracked)
+            unmark.assert_not_awaited()
+            length.assert_awaited_once()
 
 
 class TrackingEmojiTests(unittest.TestCase):
@@ -748,7 +830,7 @@ class MasterpostEmbedTests(unittest.TestCase):
         self.assertEqual(
             embed.description,
             "## X December 2026 participants X\n"
-            "- **<@5> \u2014** [monthly planning](https://discord.com/channels/1/6/7)",
+            "- **<@5> \u2014** [current planning](https://discord.com/channels/1/6/7)",
         )
         [embed] = tbr_events.roster_embeds(self.client, 1, "2026-12", [], "X", "Y")
         self.assertTrue(

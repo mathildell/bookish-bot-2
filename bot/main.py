@@ -519,6 +519,8 @@ async def run() -> None:
             await tbr_events.handle_edited_message(
                 guild, tbr, payload.message_id, content
             )
+        elif payload.message_id in tbr.lapsed:
+            await tbr_events.consider_message(payload.message, tbr)
 
     @bot.event
     async def on_raw_thread_delete(payload: discord.RawThreadDeleteEvent) -> None:

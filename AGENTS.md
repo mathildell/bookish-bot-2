@@ -119,7 +119,7 @@ Implemented features:
   is edited over the length limit and keeps a warning reaction on it until it
   fits again,
   welcomes new threads (reposting the
-  `/tbr welcome set` message like the buddy-read reference, else built-in text), reacts to the tracked list (emoji set with `/tbr emoji set`), keeps a pinned participant
+  `/tbr welcome set` message like the buddy-read reference, else built-in text), reacts to the tracked list (emoji set with `/tbr emoji set`) and pins it until tracking stops (including an edit that removes its heading) or its month is tallied, keeps a pinned participant
   list per month (per-month title emoji, redrawn on changes and hourly; first posted only once
   the month has started and earlier months are tallied, unpinned but kept once
   results are posted) in the masterpost thread, pings participants 2 days before the
