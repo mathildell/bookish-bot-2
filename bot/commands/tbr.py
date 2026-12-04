@@ -33,6 +33,7 @@ from ..services.tbr_events import (
     fetch_thread,
     preview,
     reminder_messages,
+    reminder_readings,
     roster_embeds,
     remove_tracking,
     retry_failed,
@@ -520,25 +521,27 @@ async def _preview_participants(interaction: discord.Interaction, month: str) ->
 
 
 async def _preview_reminder(interaction: discord.Interaction, month: str) -> None:
-    service = _service(interaction)
-    entries = await service.entries(month)
-    if not service.masterpost_thread_id:
+    bot = bot_of(interaction)
+    if not bot.tbr.masterpost_thread_id:
         await _reply(interaction, "tbr.errors.not_configured")
         return
-    if not entries:
+    readings = await reminder_readings(
+        interaction.guild, bot.tbr, bot.tbr_reader, month
+    )
+    if not readings:
         await _reply(interaction, "tbr.planning.list.empty", month=month_label(month))
         return
-    row = await service.month(month)
+    row = await bot.tbr.month(month)
     link = jump_url(
         interaction.guild_id,
-        service.masterpost_thread_id,
+        bot.tbr.masterpost_thread_id,
         row.roster_message_id if row else None,
     )
-    for content in reminder_messages(
-        [entry.user_id for entry in entries], link=link, when=tally_time(month)
+    for message in reminder_messages(
+        bot, interaction.guild_id, readings, link=link, when=tally_time(month)
     ):
         await interaction.followup.send(
-            content,
+            **message,
             allowed_mentions=discord.AllowedMentions.none(),
             ephemeral=True,
         )

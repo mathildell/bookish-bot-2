@@ -123,7 +123,7 @@ Implemented features:
   list per month (per-month title emoji, redrawn on changes and hourly; first posted only once
   the month has started and earlier months are tallied, unpinned but kept once
   results are posted) in the masterpost thread, pings participants 2 days before the
-  tally, and at the daily reset on the 1st has the utility model extract each
+  tally (embed with each list's current read/DNF counts), and at the daily reset on the 1st has the utility model extract each
   list, hinted by the legend saved from the member's first thread post (re-read only after relevant edits) (read = 1, DNF = 0.5; XP = 1000 for taking part plus configurable maximum (default 500) x share, none for XP-frozen members), pays XP once per entry and posts
   the leaderboard. Any unreadable list holds all payouts and alerts the updates
   channel with a Retry button. `/tbr` is admin-only (channel, masterpost,

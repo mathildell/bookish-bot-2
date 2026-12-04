@@ -219,22 +219,66 @@ class RatingTests(unittest.TestCase):
 
 
 class ReminderTests(unittest.TestCase):
-    def test_single_message(self) -> None:
-        messages = tbr_events.reminder_messages(
-            [1, 2], link="https://x", when=datetime(2027, 1, 1, 6)
-        )
-        self.assertEqual(len(messages), 1)
-        self.assertIn("<@1> <@2>", messages[0])
-        self.assertIn("<t:1798783200:F>", messages[0])
+    client = SimpleNamespace(default_embed_color=None, transparent_embed_image=None)
 
-    def test_many_participants_are_split(self) -> None:
-        messages = tbr_events.reminder_messages(
-            list(range(10**17, 10**17 + 250)),
-            link="https://x",
-            when=datetime(2027, 1, 1, 6),
+    def _messages(self, readings):
+        return tbr_events.reminder_messages(
+            self.client, 1, readings, link="https://x", when=datetime(2027, 1, 1, 6)
         )
-        self.assertGreater(len(messages), 1)
-        self.assertTrue(all(len(message) <= 2000 for message in messages))
+
+    @staticmethod
+    def _reading(user_id, **values):
+        entry = SimpleNamespace(id=user_id, user_id=user_id, thread_id=2, message_id=3)
+        return tbr_events.Reading(entry, **values)
+
+    def test_pings_outside_and_progress_inside_the_embed(self) -> None:
+        half = tbr_service.tally_books(books("read", "dnf", "tbr", "read"))
+        [message] = self._messages(
+            [self._reading(1, tally=half), self._reading(2, error="down")]
+        )
+        self.assertEqual(message["content"], "<@1> <@2>")
+        text = message["embed"].description
+        self.assertIn("<t:1798783200:F>", text)
+        self.assertIn("/channels/1/2/3", text)
+        self.assertIn("(2/4 read, plus 1 DNF)", text)
+        self.assertIn("(couldn't be counted yet)", text)
+
+    def test_many_participants_are_split_without_losing_anyone(self) -> None:
+        ids = range(10**17, 10**17 + 250)
+        messages = self._messages([self._reading(i) for i in ids])
+        contents = [m["content"] for m in messages if "content" in m]
+        self.assertTrue(all(len(content) <= 2000 for content in contents))
+        self.assertEqual(sum(content.count("<@") for content in contents), 250)
+        embeds = [m["embed"] for m in messages if "embed" in m]
+        self.assertTrue(all(len(embed.description) <= 4096 for embed in embeds))
+        self.assertEqual(sum(e.description.count("<@") for e in embeds), 250)
+
+    def test_lists_that_changed_during_reading_are_not_counted(self) -> None:
+        def entry(number, message_id):
+            return SimpleNamespace(id=number, message_id=message_id)
+
+        full = tbr_service.tally_books(books("read"))
+        service = SimpleNamespace(
+            entries=AsyncMock(
+                side_effect=[
+                    [entry(1, 10), entry(2, 20), entry(3, 30)],
+                    [entry(1, 10), entry(2, 21), entry(3, 30), entry(4, 40)],
+                ]
+            )
+        )
+        read = [
+            tbr_events.Reading(entry(1, 10), tally=full),
+            tbr_events.Reading(entry(2, 20), tally=full),
+        ]
+        with patch.object(tbr_events, "preview", AsyncMock(return_value=read)):
+            readings = asyncio.run(
+                tbr_events.reminder_readings(None, service, None, "2026-12")
+            )
+        # Entry 3 was left out of the preview (its owner left).
+        self.assertEqual(
+            [(r.entry.id, r.tally) for r in readings],
+            [(1, full), (2, None), (4, None)],
+        )
 
 
 class _FakeService(tbr_service.TbrService):

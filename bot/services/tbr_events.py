@@ -416,6 +416,14 @@ def _titled_embeds(
     return embeds
 
 
+def _roster_line(guild_id: int, entry: TbrEntry) -> str:
+    return t(
+        "tbr.roster.line",
+        user=f"<@{entry.user_id}>",
+        link=jump_url(guild_id, entry.thread_id, entry.message_id),
+    )
+
+
 def roster_embeds(
     client: discord.Client,
     guild_id: int,
@@ -424,14 +432,9 @@ def roster_embeds(
     emoji: str | None = None,
     emoji2: str | None = None,
 ) -> list[discord.Embed]:
-    lines = [
-        t(
-            "tbr.roster.line",
-            user=f"<@{entry.user_id}>",
-            link=jump_url(guild_id, entry.thread_id, entry.message_id),
-        )
-        for entry in entries
-    ] or [t("tbr.roster.empty")]
+    lines = [_roster_line(guild_id, entry) for entry in entries] or [
+        t("tbr.roster.empty")
+    ]
     blocks = split_lines(lines, ROSTER_EMBED_LIMIT)
     if len(blocks) > ROSTER_MAX_EMBEDS:
         blocks = blocks[:ROSTER_MAX_EMBEDS]
@@ -508,49 +511,92 @@ async def _unpin_roster(
         logger.warning("Could not unpin the TBR participant list", exc_info=True)
 
 
-def reminder_messages(user_ids: list[int], *, link: str, when: datetime) -> list[str]:
-    """The reminder text, preceded by extra ping messages if it would not fit."""
-    body = t(
+def _progress(reading: Reading) -> str:
+    tally = reading.tally
+    if tally is None:
+        return t("tbr.progress.unknown")
+    return t("tbr.progress.counted", read=tally.read, books=tally.books, dnf=tally.dnf)
+
+
+def reminder_messages(
+    client: discord.Client,
+    guild_id: int,
+    readings: list[Reading],
+    *,
+    link: str,
+    when: datetime,
+) -> list[dict]:
+    """The reminder as ``send`` arguments: pings as text, progress in embeds."""
+    intro = t(
         "tbr.reminder",
         link=link,
         time=_timestamp(when, "F"),
         relative=_timestamp(when, "R"),
     )
-    chunks = [""]
-    for user_id in user_ids:
-        mention = f"<@{user_id}>"
-        if len(chunks[-1]) + len(mention) + 1 > MESSAGE_LIMIT:
-            chunks.append("")
-        chunks[-1] = f"{chunks[-1]} {mention}".strip()
-    if len(chunks[-1]) + len(body) + 1 <= MESSAGE_LIMIT:
-        chunks[-1] = f"{chunks[-1]}\n{body}"
-    else:
-        chunks.append(body)
-    return chunks
+    lines = [
+        f"{_roster_line(guild_id, reading.entry)} {_progress(reading)}"
+        for reading in readings
+    ]
+    embeds = _titled_embeds(
+        client, f"{intro}\n", split_lines(lines, ROSTER_EMBED_LIMIT)
+    )
+    pings = [""]
+    for reading in readings:
+        mention = f"<@{reading.entry.user_id}>"
+        if len(pings[-1]) + len(mention) + 1 > MESSAGE_LIMIT:
+            pings.append("")
+        pings[-1] = f"{pings[-1]} {mention}".strip()
+    # The first embed goes with the last pings; any further ones follow it.
+    messages = [{"content": content} for content in pings]
+    messages[-1]["embed"] = embeds[0]
+    messages.extend({"embed": embed} for embed in embeds[1:])
+    return messages
+
+
+async def reminder_readings(
+    guild: discord.Guild, service: TbrService, reader: TbrReader, month: str
+) -> list[Reading]:
+    """Where every participant stands, without storing or paying anything.
+
+    Reading takes minutes, so the lock is left free for tracking meanwhile.
+    Lists that appear or move during it are shown as not counted.
+    """
+    before = {entry.id for entry in await service.entries(month)}
+    read = {item.entry.id: item for item in await preview(guild, service, reader, month)}
+    readings = []
+    for entry in await service.entries(month):
+        found = read.get(entry.id)
+        if found is not None and found.entry.message_id == entry.message_id:
+            readings.append(Reading(entry, tally=found.tally, error=found.error))
+        elif found is not None or entry.id not in before:
+            readings.append(Reading(entry))
+        # The rest were left out of the preview: their owner or list is gone.
+    return readings
 
 
 async def send_reminder(
-    guild: discord.Guild, service: TbrService, month: str
+    guild: discord.Guild, service: TbrService, reader: TbrReader, month: str
 ) -> None:
+    readings = await reminder_readings(guild, service, reader, month)
     async with service.lock:
         row = await service.month(month)
-        entries = await service.entries(month)
-        if row is None:
+        if row is None or row.state != STATE_OPEN or row.reminder_sent:
             return
-        if entries:
+        if readings:
             thread = await _open_masterpost(guild, service)
             if thread is None:
                 return
-            link = jump_url(guild.id, thread.id, row.roster_message_id)
             messages = reminder_messages(
-                [entry.user_id for entry in entries],
-                link=link,
+                service.client,
+                guild.id,
+                readings,
+                link=jump_url(guild.id, thread.id, row.roster_message_id),
                 when=tally_time(month),
             )
             try:
-                for content in messages:
+                for message in messages:
                     await thread.send(
-                        content,
+                        **message,
                         allowed_mentions=discord.AllowedMentions(
                             users=True, roles=False, everyone=False
                         ),
@@ -919,7 +965,7 @@ async def run_due(
         if now >= due:
             await run_tally(client, guild, service, reader, row.month, retry_view)
         elif now >= due - REMINDER_LEAD and not row.reminder_sent:
-            await send_reminder(guild, service, row.month)
+            await send_reminder(guild, service, reader, row.month)
 
 
 async def _member_threads(
