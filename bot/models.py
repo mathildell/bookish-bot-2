@@ -1077,3 +1077,64 @@ class MemberProfile(Base):
     __table_args__ = (
         Index("ix_member_profiles_guild_user_unique", "guild_id", "user_id", unique=True),
     )
+
+
+class TbrSetting(Base):
+    """The single row of monthly TBR settings."""
+
+    __tablename__ = "tbr_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    forum_channel_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    masterpost_thread_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
+    # Days after the 1st a member can still post the month's list.
+    join_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Lists longer than this get a warning that they may be cut off.
+    char_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class TbrMonth(Base):
+    """Progress of one month's TBR game."""
+
+    __tablename__ = "tbr_months"
+
+    # "YYYY-MM"
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    # "open", "failed" (waiting for an admin retry) or "done"
+    state: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="open", server_default="open"
+    )
+    roster_message_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
+    reminder_sent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+
+
+class TbrEntry(Base):
+    """A member's tracked TBR list for one month, and its result."""
+
+    __tablename__ = "tbr_entries"
+    __table_args__ = (
+        Index("ix_tbr_entries_month_user", "month", "user_id", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    month: Mapped[str] = mapped_column(String(7), nullable=False)
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    thread_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    message_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+
+    # Filled at the tally; ``books`` is null until the list has been read.
+    books: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    read_books: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dnf_books: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    xp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    paid: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

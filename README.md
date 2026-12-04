@@ -684,6 +684,43 @@ or posting a card.
 If the image cannot be rendered, admins are notified once in the
 updates channel and that run is skipped; there is no fallback image.
 
+## Monthly TBR
+
+Members keep a monthly "to be read" list in their own thread of a TBR forum.
+New threads get a pinned welcome message. A list counts when the thread owner
+posts it with the month in a `#`, `##` or `###` heading (for example
+`## My March TBR`, abbreviations accepted) between 3 days before the 1st and the
+configured number of days after it (default 7). Only the first list of a month
+counts; the bot reacts to it, and if it is deleted the next qualifying message
+takes over. Edits are not watched for new headings.
+
+The masterpost thread holds a pinned participant list per month. Two days before
+the end of the month the bot pings the participants there. At the daily reset on
+the 1st the chatbot's utility model reads every list: a finished book is worth 1
+point, a DNF 0.5, anything else 0. Members earn 500 XP times the share of points
+and a leaderboard of everyone is posted in the masterpost. If a list cannot be
+read (model down or chatbot off) nobody is paid yet; the updates channel gets an
+alert with a Retry button. Members who leave, or whose thread is deleted, are
+dropped from unfinished months.
+
+```
+/tbr channel set forum:
+/tbr masterpost set thread:
+/tbr window set days:
+/tbr limit set characters:
+/tbr view
+/tbr entry set member: message: [month:]
+/tbr entry remove member: [month:]
+/tbr entry list [month:]
+/tbr dryrun [month:]
+```
+**Permissions:** 🔒 Admin
+
+`entry set` tracks a specific message (for example after a mistyped heading),
+`dryrun` shows what the model reads without paying or posting, and `limit` sets
+the list length above which the owner is warned it may be cut off (default
+3000 characters). `month` is a month name or `YYYY-MM`.
+
 ## Settings
 
 View and edit the bot's runtime settings.

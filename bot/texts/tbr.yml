@@ -1,0 +1,100 @@
+tbr:
+  group_description: "The monthly TBR"
+  tracking_emoji: "🍳"
+  month_label: "%{month} %{year}"
+  welcome: |-
+    **Welcome to your TBR thread!**
+    To join a month, post your list here with the month in a heading, for example `## My March TBR`.
+    You can post it from 3 days before the 1st up to %{days} day(s) after it. I'll react with %{emoji} on the list I'm tracking; only your first one of the month counts.
+    Mark your books however you like and keep editing that message. At the end of the month I'll read it and award XP: a finished book is worth 1 point, a DNF half a point.
+    If you mistype the heading, post the list again.
+  long_list: "This list is longer than %{limit} characters, so part of it might get cut off when I tally it. Consider shortening it."
+  roster:
+    title: "TBR participants: %{month}"
+    line: "- **%{name}** %{thread}"
+    empty: "Nobody is taking part yet."
+    truncated: "- and more..."
+  reminder: |-
+    A gentle reminder to check your TBR threads and bring your lists up to date: [participants](%{link}).
+    Results are tallied %{relative}, on %{time}.
+  leaderboard:
+    title: "TBR results: %{month}"
+    intro: "Finishing the whole list is worth %{xp} XP. Well done for trying!"
+    line: "**%{place}.** %{user}: %{percent}% (%{read} read, %{dnf} DNF, %{books} listed), +%{xp} XP"
+  failure:
+    title: "TBR tally failed: %{month}"
+    description: "Some lists could not be read, so nobody has been paid yet. Fix the problem, then press Retry."
+    line: "%{user}: %{error}"
+    retry: "Retry"
+    retried: "Done: the results for %{month} are posted."
+    retry_failed: "%{month} could not be completed. Check the new alert and the bot's logs."
+    nothing: "There is no failed tally to retry."
+  reader:
+    prompt: |-
+      You extract a reader's monthly book list. The user message is that list, written in Discord markdown with the reader's own layout and emojis.
+      Reply with JSON only, shaped as {"books": [{"title": "...", "status": "read"}]}.
+      status is one of "read" (finished), "dnf" (did not finish, abandoned), "reading" (in progress) or "tbr" (not started).
+      Work out what each emoji, symbol or text style means from a legend in the message if there is one, otherwise from context. Star ratings usually mean the book was read. Struck-through titles usually mean finished unless the legend says otherwise.
+      The legend, headings, notes and chatter are not books. List every book exactly once. If you cannot tell a book's status, use "tbr".
+  errors:
+    chatbot_off: "the chatbot is switched off"
+    model_unavailable: "the model could not be reached"
+    unreadable_reply: "the model's answer could not be understood"
+    not_configured: "Set the TBR forum and masterpost first."
+    not_in_forum: "That thread is not in the TBR forum."
+    bad_message: "I couldn't use that link: it must point to a message by %{user} in one of the TBR member threads."
+    bad_month: "`%{value}` isn't a month. Use a month name or YYYY-MM."
+    month_closed: "%{month} has already been tallied."
+    no_entry: "%{user} has no tracked list for %{month}."
+  channel:
+    group_description: "The TBR forum"
+    set:
+      description: "Set the forum channel used for TBR threads"
+      param_forum: "The forum channel"
+      success: "The TBR forum is now %{channel}."
+  masterpost:
+    group_description: "The TBR masterpost"
+    set:
+      description: "Set the thread that holds participants, reminders and results"
+      param_thread: "The masterpost thread in the TBR forum"
+      success: "The TBR masterpost is now %{thread}."
+  window:
+    group_description: "How long members can join a month"
+    set:
+      description: "Set how many days after the 1st a list can still be posted"
+      param_days: "Days after the 1st"
+      success: "Lists can now be posted up to %{days} day(s) after the 1st."
+  limit:
+    group_description: "The long list warning"
+    set:
+      description: "Set the list length above which the owner is warned"
+      param_characters: "Number of characters"
+      success: "Lists over %{limit} characters now get a warning."
+  view:
+    description: "Show the TBR settings"
+    body: |-
+      Forum: %{forum}
+      Masterpost: %{masterpost}
+      Join window: 3 days before the 1st to %{days} day(s) after it
+      Long list warning: %{limit} characters
+    unset: "not set"
+  entry:
+    group_description: "Tracked TBR lists"
+    param_member: "The member"
+    param_month: "Month name or YYYY-MM (default: this month)"
+    set:
+      description: "Track a particular message as a member's list"
+      param_message: "Link to the message"
+      success: "Now tracking that list for %{user} in %{month}."
+    remove:
+      description: "Stop tracking a member's list"
+      success: "Stopped tracking %{user}'s list for %{month}."
+    list:
+      description: "List a month's participants"
+      title: "TBR participants: %{month}"
+      line: "%{user}: [list](%{link})"
+      empty: "Nobody has a tracked list for %{month}."
+  dryrun:
+    description: "Read the lists and show the results without paying or posting"
+    title: "TBR dry run: %{month}"
+    failed: "%{user}: not read (%{error})"

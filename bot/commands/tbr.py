@@ -1,0 +1,335 @@
+"""``/tbr``: admin commands for the monthly TBR, and the tally retry button."""
+
+from __future__ import annotations
+
+import discord
+from discord import app_commands
+
+from ..client import bot_of
+from ..services.embeds import new_embed, set_transparent_image
+from ..services.reset import clock
+from ..services.tbr import (
+    MAX_CHAR_LIMIT,
+    MAX_JOIN_DAYS,
+    MIN_CHAR_LIMIT,
+    MIN_JOIN_DAYS,
+    STATE_DONE,
+    TbrService,
+    parse_month,
+)
+from ..services.tbr_events import (
+    jump_url,
+    month_label,
+    fetch_thread,
+    preview,
+    ranked_lines,
+    remove_tracking,
+    retry_failed,
+    set_tracking,
+)
+from ..services.theme_submissions import split_lines
+from ..texts import t
+from .bot_say import parse_message_link
+from .checks import is_admin, require_admin
+from .listing import send_paginated
+
+tbr_group = app_commands.Group(name="tbr", description=t("tbr.group_description"))
+channel_group = app_commands.Group(
+    name="channel", description=t("tbr.channel.group_description"), parent=tbr_group
+)
+masterpost_group = app_commands.Group(
+    name="masterpost",
+    description=t("tbr.masterpost.group_description"),
+    parent=tbr_group,
+)
+window_group = app_commands.Group(
+    name="window", description=t("tbr.window.group_description"), parent=tbr_group
+)
+limit_group = app_commands.Group(
+    name="limit", description=t("tbr.limit.group_description"), parent=tbr_group
+)
+entry_group = app_commands.Group(
+    name="entry", description=t("tbr.entry.group_description"), parent=tbr_group
+)
+
+
+def _service(interaction: discord.Interaction) -> TbrService:
+    return bot_of(interaction).tbr
+
+
+async def _reply(interaction: discord.Interaction, key: str, **values) -> None:
+    content = t(key, **values)
+    if interaction.response.is_done():
+        await interaction.followup.send(content, ephemeral=True)
+    else:
+        await interaction.response.send_message(content, ephemeral=True)
+
+
+async def _month_argument(
+    interaction: discord.Interaction, raw: str | None
+) -> str | None:
+    month = parse_month(raw, clock.today())
+    if month is None:
+        await _reply(interaction, "tbr.errors.bad_month", value=raw)
+    return month
+
+
+async def _is_closed(interaction: discord.Interaction, month: str) -> bool:
+    row = await _service(interaction).month(month)
+    if row is None or row.state != STATE_DONE:
+        return False
+    await _reply(interaction, "tbr.errors.month_closed", month=month_label(month))
+    return True
+
+
+async def _linked_message(
+    guild: discord.Guild, link: str
+) -> discord.Message | None:
+    """The message behind a jump link into a thread, archived threads included."""
+    parsed = parse_message_link(link)
+    if parsed is None:
+        return None
+    try:
+        thread = await fetch_thread(guild, parsed[0])
+        return None if thread is None else await thread.fetch_message(parsed[1])
+    except discord.HTTPException:
+        return None
+
+
+class TbrRetryView(discord.ui.View):
+    """The Retry button on a failed tally alert."""
+
+    def __init__(self) -> None:
+        super().__init__(timeout=None)
+
+    @discord.ui.button(
+        label=t("tbr.failure.retry"),
+        style=discord.ButtonStyle.primary,
+        custom_id="tbr:retry",
+    )
+    async def retry(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        if not is_admin(interaction):
+            await _reply(interaction, "components.permissions.no_permission")
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        bot = bot_of(interaction)
+        outcomes = await retry_failed(
+            bot, interaction.guild, bot.tbr, bot.tbr_reader, TbrRetryView
+        )
+        if not outcomes:
+            await _reply(interaction, "tbr.failure.nothing")
+        for month, done in outcomes:
+            key = "tbr.failure.retried" if done else "tbr.failure.retry_failed"
+            await _reply(interaction, key, month=month_label(month))
+
+
+@channel_group.command(name="set", description=t("tbr.channel.set.description"))
+@app_commands.describe(forum=t("tbr.channel.set.param_forum"))
+async def set_channel(
+    interaction: discord.Interaction, forum: discord.ForumChannel
+) -> None:
+    if not await require_admin(interaction):
+        return
+    await _service(interaction).set_forum_channel(forum.id)
+    await _reply(interaction, "tbr.channel.set.success", channel=forum.mention)
+
+
+@masterpost_group.command(
+    name="set", description=t("tbr.masterpost.set.description")
+)
+@app_commands.describe(thread=t("tbr.masterpost.set.param_thread"))
+async def set_masterpost(
+    interaction: discord.Interaction, thread: discord.Thread
+) -> None:
+    if not await require_admin(interaction):
+        return
+    service = _service(interaction)
+    if thread.parent_id != service.forum_channel_id:
+        await _reply(interaction, "tbr.errors.not_in_forum")
+        return
+    await service.set_masterpost(thread.id)
+    await _reply(interaction, "tbr.masterpost.set.success", thread=thread.mention)
+
+
+@window_group.command(name="set", description=t("tbr.window.set.description"))
+@app_commands.describe(days=t("tbr.window.set.param_days"))
+async def set_window(
+    interaction: discord.Interaction,
+    days: app_commands.Range[int, MIN_JOIN_DAYS, MAX_JOIN_DAYS],
+) -> None:
+    if not await require_admin(interaction):
+        return
+    await _service(interaction).set_join_days(days)
+    await _reply(interaction, "tbr.window.set.success", days=days)
+
+
+@limit_group.command(name="set", description=t("tbr.limit.set.description"))
+@app_commands.describe(characters=t("tbr.limit.set.param_characters"))
+async def set_limit(
+    interaction: discord.Interaction,
+    characters: app_commands.Range[int, MIN_CHAR_LIMIT, MAX_CHAR_LIMIT],
+) -> None:
+    if not await require_admin(interaction):
+        return
+    await _service(interaction).set_char_limit(characters)
+    await _reply(interaction, "tbr.limit.set.success", limit=characters)
+
+
+@tbr_group.command(name="view", description=t("tbr.view.description"))
+async def view(interaction: discord.Interaction) -> None:
+    if not await require_admin(interaction):
+        return
+    service = _service(interaction)
+    unset = t("tbr.view.unset")
+    await _reply(
+        interaction,
+        "tbr.view.body",
+        forum=f"<#{service.forum_channel_id}>" if service.forum_channel_id else unset,
+        masterpost=f"<#{service.masterpost_thread_id}>"
+        if service.masterpost_thread_id
+        else unset,
+        days=service.join_days,
+        limit=service.char_limit,
+    )
+
+
+@entry_group.command(name="set", description=t("tbr.entry.set.description"))
+@app_commands.describe(
+    member=t("tbr.entry.param_member"),
+    message=t("tbr.entry.set.param_message"),
+    month=t("tbr.entry.param_month"),
+)
+async def set_entry(
+    interaction: discord.Interaction,
+    member: discord.Member,
+    message: str,
+    month: str | None = None,
+) -> None:
+    if not await require_admin(interaction):
+        return
+    service = _service(interaction)
+    if not service.forum_channel_id or not service.masterpost_thread_id:
+        await _reply(interaction, "tbr.errors.not_configured")
+        return
+    target_month = await _month_argument(interaction, month)
+    if target_month is None or await _is_closed(interaction, target_month):
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    found = await _linked_message(interaction.guild, message)
+    if (
+        found is None
+        or found.author.id != member.id
+        or not service.is_member_thread(found.channel.id, found.channel.parent_id)
+    ):
+        await _reply(interaction, "tbr.errors.bad_message", user=member.mention)
+        return
+    await set_tracking(interaction.guild, service, target_month, member.id, found)
+    await _reply(
+        interaction,
+        "tbr.entry.set.success",
+        user=member.mention,
+        month=month_label(target_month),
+    )
+
+
+@entry_group.command(name="remove", description=t("tbr.entry.remove.description"))
+@app_commands.describe(
+    member=t("tbr.entry.param_member"), month=t("tbr.entry.param_month")
+)
+async def remove_entry(
+    interaction: discord.Interaction,
+    member: discord.Member,
+    month: str | None = None,
+) -> None:
+    if not await require_admin(interaction):
+        return
+    target_month = await _month_argument(interaction, month)
+    if target_month is None or await _is_closed(interaction, target_month):
+        return
+    service = _service(interaction)
+    entry = await service.entry(target_month, member.id)
+    values = {"user": member.mention, "month": month_label(target_month)}
+    if entry is None:
+        await _reply(interaction, "tbr.errors.no_entry", **values)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await remove_tracking(interaction.guild, service, entry)
+    await _reply(interaction, "tbr.entry.remove.success", **values)
+
+
+async def _send_lines(
+    interaction: discord.Interaction, title: str, lines: list[str]
+) -> None:
+    pages = []
+    for block in split_lines(lines, 2000):
+        embed = new_embed(interaction.client, title=title, description=block)
+        set_transparent_image(embed, interaction.client)
+        pages.append([embed])
+    await send_paginated(interaction, pages, len(lines))
+
+
+@entry_group.command(name="list", description=t("tbr.entry.list.description"))
+@app_commands.describe(month=t("tbr.entry.param_month"))
+async def list_entries(
+    interaction: discord.Interaction, month: str | None = None
+) -> None:
+    if not await require_admin(interaction):
+        return
+    target_month = await _month_argument(interaction, month)
+    if target_month is None:
+        return
+    entries = await _service(interaction).entries(target_month)
+    if not entries:
+        await _reply(
+            interaction, "tbr.entry.list.empty", month=month_label(target_month)
+        )
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    lines = [
+        t(
+            "tbr.entry.list.line",
+            user=f"<@{entry.user_id}>",
+            link=jump_url(interaction.guild_id, entry.thread_id, entry.message_id),
+        )
+        for entry in entries
+    ]
+    await _send_lines(
+        interaction,
+        t("tbr.entry.list.title", month=month_label(target_month)),
+        lines,
+    )
+
+
+@tbr_group.command(name="dryrun", description=t("tbr.dryrun.description"))
+@app_commands.describe(month=t("tbr.entry.param_month"))
+async def dryrun(interaction: discord.Interaction, month: str | None = None) -> None:
+    if not await require_admin(interaction):
+        return
+    target_month = await _month_argument(interaction, month)
+    if target_month is None:
+        return
+    bot = bot_of(interaction)
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    readings = await preview(interaction.guild, bot.tbr, bot.tbr_reader, target_month)
+    if not readings:
+        await _reply(
+            interaction, "tbr.entry.list.empty", month=month_label(target_month)
+        )
+        return
+    lines = ranked_lines(
+        [(r.entry.user_id, r.tally) for r in readings if r.tally is not None]
+    ) + [
+        t("tbr.dryrun.failed", user=f"<@{r.entry.user_id}>", error=r.error)
+        for r in readings
+        if r.error is not None
+    ]
+    # Ephemeral followups only: a dry run must not show anything to members.
+    for block in split_lines(lines, 3500):
+        embed = new_embed(
+            interaction.client,
+            title=t("tbr.dryrun.title", month=month_label(target_month)),
+            description=block,
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)

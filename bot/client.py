@@ -30,6 +30,8 @@ if TYPE_CHECKING:
     from .services.reviews import ReviewService
     from .services.settings import BotSettingsService
     from .services.streaks import StreakService
+    from .services.tbr import TbrService
+    from .services.tbr_reader import TbrReader
     from .services.tickets import TicketService
     from .services.view_messages import ViewMessageService
     from .services.xp_boosts import XpBoostService
@@ -55,6 +57,8 @@ class BookishBot(commands.Bot):
     release_scraper: ReleaseScraper
     member_profiles: MemberProfileService
     chat: ChatService
+    tbr: TbrService
+    tbr_reader: TbrReader
 
     # Runtime settings; loaded from the database in on_ready, so they start
     # disabled/unset until the first reload.

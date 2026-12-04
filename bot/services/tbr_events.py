@@ -1,0 +1,689 @@
+"""What the monthly TBR does on Discord: welcome, tracking, roster, tally."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import discord
+
+from ..models import TbrEntry
+from ..notifications import announce_level_up
+from ..texts import t
+from .channels import resolve_updates_channel
+from .embeds import new_embed, set_transparent_image
+from .level_rewards import sync_member_roles
+from .members import resolve_member_lookups
+from .reset import utcnow
+from .tbr import (
+    FULL_SCORE_XP,
+    REMINDER_LEAD,
+    STATE_DONE,
+    STATE_FAILED,
+    STATE_OPEN,
+    Tally,
+    TbrService,
+    first_day,
+    join_window,
+    list_month,
+    months_in_play,
+    tally_books,
+    tally_of,
+    tally_time,
+)
+from .tbr_reader import TbrReader, TbrReadError
+from .theme_submissions import split_lines
+
+logger = logging.getLogger("bh2.tbr")
+
+MESSAGE_LIMIT = 2000
+ROSTER_EMBED_LIMIT = 2500
+ROSTER_MAX_EMBEDS = 2
+ARCHIVED_SCAN_LIMIT = 100
+
+RetryViewFactory = Callable[[], discord.ui.View]
+
+
+@dataclass(frozen=True)
+class Reading:
+    """The outcome of reading one tracked list."""
+
+    entry: TbrEntry
+    tally: Tally | None = None
+    error: str | None = None
+
+
+def month_label(month: str) -> str:
+    day = first_day(month)
+    return t(
+        "tbr.month_label",
+        month=t(f"components.months.{day.month}"),
+        year=day.year,
+    )
+
+
+def _timestamp(moment: datetime, style: str) -> str:
+    return f"<t:{int(moment.replace(tzinfo=timezone.utc).timestamp())}:{style}>"
+
+
+def _naive_utc(moment: datetime) -> datetime:
+    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def jump_url(guild_id: int, channel_id: int, message_id: int | None = None) -> str:
+    url = f"https://discord.com/channels/{guild_id}/{channel_id}"
+    return f"{url}/{message_id}" if message_id else url
+
+
+async def fetch_thread(
+    guild: discord.Guild, thread_id: int | None
+) -> discord.Thread | None:
+    """The thread, or ``None`` if it no longer exists.
+
+    Other Discord failures propagate so they are not mistaken for a deletion.
+    """
+    if not thread_id:
+        return None
+    channel = guild.get_channel_or_thread(thread_id)
+    if channel is None:
+        try:
+            channel = await guild.fetch_channel(thread_id)
+        except discord.NotFound:
+            return None
+    return channel if isinstance(channel, discord.Thread) else None
+
+
+async def _open_masterpost(
+    guild: discord.Guild, service: TbrService
+) -> discord.Thread | None:
+    try:
+        thread = await fetch_thread(guild, service.masterpost_thread_id)
+        if thread is not None and thread.archived:
+            await thread.edit(archived=False)
+    except discord.HTTPException:
+        logger.warning("Could not open the TBR masterpost", exc_info=True)
+        return None
+    return thread
+
+
+async def _pin(message: discord.Message) -> None:
+    try:
+        await message.pin()
+    except discord.HTTPException:
+        logger.warning("Could not pin message %s", message.id, exc_info=True)
+
+
+async def welcome_thread(thread: discord.Thread, service: TbrService) -> None:
+    """Post and pin the welcome message in a new member thread."""
+    try:
+        message = await thread.send(
+            t(
+                "tbr.welcome",
+                emoji=t("tbr.tracking_emoji"),
+                days=service.join_days,
+            )
+        )
+    except discord.HTTPException:
+        logger.warning("Could not welcome TBR thread %s", thread.id, exc_info=True)
+        return
+    await _pin(message)
+
+
+async def find_candidate(
+    thread: discord.Thread, service: TbrService, month: str, user_id: int
+) -> discord.Message | None:
+    """The earliest message in the thread that qualifies as the month's list."""
+    start, end = join_window(month, service.join_days)
+    async for message in thread.history(
+        after=start.replace(tzinfo=timezone.utc),
+        before=end.replace(tzinfo=timezone.utc),
+        oldest_first=True,
+        limit=None,
+    ):
+        if message.author.id != user_id:
+            continue
+        posted_at = _naive_utc(message.created_at)
+        if list_month(message.content, posted_at, service.join_days) == month:
+            return message
+    return None
+
+
+async def _mark_tracked(message: discord.Message, service: TbrService) -> None:
+    try:
+        await message.add_reaction(t("tbr.tracking_emoji"))
+        if len(message.content) > service.char_limit:
+            await message.reply(
+                t("tbr.long_list", limit=service.char_limit),
+                mention_author=True,
+            )
+    except discord.HTTPException:
+        logger.warning("Could not mark TBR list %s", message.id, exc_info=True)
+
+
+async def _unmark(guild: discord.Guild, entry: TbrEntry) -> None:
+    try:
+        thread = await fetch_thread(guild, entry.thread_id)
+        if thread is not None:
+            message = thread.get_partial_message(entry.message_id)
+            await message.remove_reaction(t("tbr.tracking_emoji"), guild.me)
+    except discord.HTTPException:
+        logger.debug("Could not remove the TBR reaction", exc_info=True)
+
+
+async def _track(
+    guild: discord.Guild,
+    service: TbrService,
+    month: str,
+    user_id: int,
+    message: discord.Message,
+) -> None:
+    await service.save_entry(
+        month, user_id, thread_id=message.channel.id, message_id=message.id
+    )
+    await _mark_tracked(message, service)
+    await refresh_roster(guild, service, month)
+
+
+async def consider_message(message: discord.Message, service: TbrService) -> None:
+    """Track a new message if it is its author's first list for a month."""
+    thread = message.channel
+    if (
+        not isinstance(thread, discord.Thread)
+        or not service.is_member_thread(thread.id, thread.parent_id)
+        or message.author.id != thread.owner_id
+    ):
+        return
+    month = list_month(
+        message.content, _naive_utc(message.created_at), service.join_days
+    )
+    if month is None:
+        return
+    async with service.lock:
+        row = await service.month(month)
+        if row is not None and row.state == STATE_DONE:
+            return
+        if await service.entry(month, message.author.id) is not None:
+            return
+        await _track(message.guild, service, month, message.author.id, message)
+
+
+async def set_tracking(
+    guild: discord.Guild,
+    service: TbrService,
+    month: str,
+    user_id: int,
+    message: discord.Message,
+) -> None:
+    """Track ``message`` for a member on an admin's say-so."""
+    async with service.lock:
+        previous = await service.entry(month, user_id)
+        if previous is not None and previous.message_id != message.id:
+            await _unmark(guild, previous)
+        await _track(guild, service, month, user_id, message)
+
+
+async def remove_tracking(
+    guild: discord.Guild, service: TbrService, entry: TbrEntry
+) -> None:
+    async with service.lock:
+        await _unmark(guild, entry)
+        await service.delete_entry(entry.id)
+        await refresh_roster(guild, service, entry.month)
+
+
+async def drop_entries(
+    guild: discord.Guild, service: TbrService, entries: list[TbrEntry]
+) -> None:
+    """Remove unpaid entries of a member who left or a thread that is gone."""
+    async with service.lock:
+        months = set()
+        for entry in entries:
+            if not entry.paid:
+                await service.delete_entry(entry.id)
+                months.add(entry.month)
+        for month in sorted(months):
+            await refresh_roster(guild, service, month)
+
+
+async def _replacement(
+    thread: discord.Thread, service: TbrService, entry: TbrEntry
+) -> discord.Message | None:
+    """Move an entry whose list was deleted to the next candidate, or drop it."""
+    message = await find_candidate(thread, service, entry.month, entry.user_id)
+    if message is None:
+        await service.delete_entry(entry.id)
+        return None
+    await service.save_entry(
+        entry.month, entry.user_id, thread_id=thread.id, message_id=message.id
+    )
+    await _mark_tracked(message, service)
+    return message
+
+
+async def handle_deleted_message(
+    guild: discord.Guild, service: TbrService, message_id: int
+) -> None:
+    async with service.lock:
+        for entry in await service.entries_for_message(message_id):
+            if entry.paid:
+                continue
+            thread = await fetch_thread(guild, entry.thread_id)
+            if thread is None:
+                await service.delete_entry(entry.id)
+            else:
+                await _replacement(thread, service, entry)
+            await refresh_roster(guild, service, entry.month)
+
+
+def roster_embeds(
+    client: discord.Client,
+    month: str,
+    entries: list[TbrEntry],
+    names: dict[int, str],
+) -> list[discord.Embed]:
+    lines = sorted(
+        (
+            t(
+                "tbr.roster.line",
+                name=names.get(entry.user_id, f"<@{entry.user_id}>"),
+                thread=f"<#{entry.thread_id}>",
+            )
+            for entry in entries
+        ),
+        key=str.casefold,
+    ) or [t("tbr.roster.empty")]
+    blocks = split_lines(lines, ROSTER_EMBED_LIMIT)
+    if len(blocks) > ROSTER_MAX_EMBEDS:
+        blocks = blocks[:ROSTER_MAX_EMBEDS]
+        blocks[-1] += "\n" + t("tbr.roster.truncated")
+    embeds = [
+        new_embed(
+            client,
+            title=t("tbr.roster.title", month=month_label(month))
+            if index == 0
+            else None,
+            description=block,
+        )
+        for index, block in enumerate(blocks)
+    ]
+    for embed in embeds:
+        set_transparent_image(embed, client)
+    return embeds
+
+
+async def _names(guild: discord.Guild, user_ids: list[int]) -> dict[int, str]:
+    lookups = await resolve_member_lookups(guild, user_ids)
+    return {
+        user_id: lookup.member.display_name
+        for user_id, lookup in zip(user_ids, lookups)
+        if lookup.member is not None
+    }
+
+
+async def refresh_roster(
+    guild: discord.Guild, service: TbrService, month: str
+) -> None:
+    """Create or update the month's pinned participant list in the masterpost."""
+    thread = await _open_masterpost(guild, service)
+    row = await service.month(month)
+    if thread is None or row is None:
+        return
+    entries = await service.entries(month)
+    if not entries and row.roster_message_id is None:
+        return
+    names = await _names(guild, [entry.user_id for entry in entries])
+    embeds = roster_embeds(service.client, month, entries, names)
+    try:
+        if row.roster_message_id is not None:
+            try:
+                await thread.get_partial_message(row.roster_message_id).edit(
+                    embeds=embeds
+                )
+                return
+            except discord.NotFound:
+                pass
+        message = await thread.send(embeds=embeds)
+    except discord.HTTPException:
+        logger.warning("Could not update the TBR participant list", exc_info=True)
+        return
+    await service.update_month(month, roster_message_id=message.id)
+    await _pin(message)
+
+
+def reminder_messages(user_ids: list[int], *, link: str, when: datetime) -> list[str]:
+    """The reminder text, preceded by extra ping messages if it would not fit."""
+    body = t(
+        "tbr.reminder",
+        link=link,
+        time=_timestamp(when, "F"),
+        relative=_timestamp(when, "R"),
+    )
+    chunks = [""]
+    for user_id in user_ids:
+        mention = f"<@{user_id}>"
+        if len(chunks[-1]) + len(mention) + 1 > MESSAGE_LIMIT:
+            chunks.append("")
+        chunks[-1] = f"{chunks[-1]} {mention}".strip()
+    if len(chunks[-1]) + len(body) + 1 <= MESSAGE_LIMIT:
+        chunks[-1] = f"{chunks[-1]}\n{body}"
+    else:
+        chunks.append(body)
+    return chunks
+
+
+async def send_reminder(
+    guild: discord.Guild, service: TbrService, month: str
+) -> None:
+    async with service.lock:
+        row = await service.month(month)
+        entries = await service.entries(month)
+        if row is None:
+            return
+        if entries:
+            thread = await _open_masterpost(guild, service)
+            if thread is None:
+                return
+            link = jump_url(guild.id, thread.id, row.roster_message_id)
+            messages = reminder_messages(
+                [entry.user_id for entry in entries],
+                link=link,
+                when=tally_time(month),
+            )
+            try:
+                for content in messages:
+                    await thread.send(
+                        content,
+                        allowed_mentions=discord.AllowedMentions(
+                            users=True, roles=False, everyone=False
+                        ),
+                    )
+            except discord.HTTPException:
+                logger.warning("Could not post the TBR reminder", exc_info=True)
+                return
+        await service.update_month(month, reminder_sent=True)
+
+
+async def _read_entry(
+    guild: discord.Guild,
+    service: TbrService,
+    reader: TbrReader,
+    entry: TbrEntry,
+    *,
+    persist: bool,
+) -> Reading | None:
+    """Read one list; ``None`` when the entry no longer has a list."""
+    try:
+        thread = await fetch_thread(guild, entry.thread_id)
+        if thread is None:
+            if persist:
+                await service.delete_entry(entry.id)
+            return None
+        try:
+            message = await thread.fetch_message(entry.message_id)
+        except discord.NotFound:
+            if persist:
+                message = await _replacement(thread, service, entry)
+            else:
+                message = await find_candidate(
+                    thread, service, entry.month, entry.user_id
+                )
+            if message is None:
+                return None
+        tally = tally_books(await reader.read(message.content))
+    except TbrReadError as exc:
+        return Reading(entry, error=t(exc.key))
+    except discord.HTTPException as exc:
+        return Reading(entry, error=str(exc))
+    if persist:
+        await service.record_tally(entry.id, tally)
+    return Reading(entry, tally=tally)
+
+
+async def preview(
+    guild: discord.Guild, service: TbrService, reader: TbrReader, month: str
+) -> list[Reading]:
+    """Read every list of a month without storing, paying or posting."""
+    readings = []
+    for entry in await service.entries(month):
+        reading = await _read_entry(guild, service, reader, entry, persist=False)
+        if reading is not None:
+            readings.append(reading)
+    return readings
+
+
+def ranked_lines(results: list[tuple[int, Tally]]) -> list[str]:
+    """Leaderboard rows, best completion first; ties share a place."""
+    ordered = sorted(
+        results, key=lambda item: (-item[1].score, -item[1].points, item[0])
+    )
+    lines: list[str] = []
+    place = 0
+    previous: tuple[float, float] | None = None
+    for index, (user_id, tally) in enumerate(ordered, start=1):
+        key = (tally.score, tally.points)
+        if key != previous:
+            place, previous = index, key
+        lines.append(
+            t(
+                "tbr.leaderboard.line",
+                place=place,
+                user=f"<@{user_id}>",
+                percent=round(tally.score * 100),
+                read=tally.read,
+                dnf=tally.dnf,
+                books=tally.books,
+                xp=tally.xp,
+            )
+        )
+    return lines
+
+
+def leaderboard_embeds(
+    client: discord.Client, month: str, results: list[tuple[int, Tally]]
+) -> list[discord.Embed]:
+    embeds = [
+        new_embed(
+            client,
+            title=t("tbr.leaderboard.title", month=month_label(month))
+            if index == 0
+            else None,
+            description=(
+                t("tbr.leaderboard.intro", xp=FULL_SCORE_XP) + "\n\n" + block
+                if index == 0
+                else block
+            ),
+        )
+        for index, block in enumerate(split_lines(ranked_lines(results), 3500))
+    ]
+    for embed in embeds:
+        set_transparent_image(embed, client)
+    return embeds
+
+
+async def _alert_failure(
+    client: discord.Client,
+    guild: discord.Guild,
+    month: str,
+    failures: list[Reading],
+    retry_view: RetryViewFactory,
+) -> None:
+    channel = await resolve_updates_channel(client, guild)
+    if channel is None:
+        logger.error("TBR tally failed and there is no updates channel")
+        return
+    lines = [
+        t(
+            "tbr.failure.line",
+            user=f"<@{reading.entry.user_id}>",
+            error=reading.error,
+        )
+        for reading in failures
+    ]
+    embed = new_embed(
+        client,
+        title=t("tbr.failure.title", month=month_label(month)),
+        description=t("tbr.failure.description")
+        + "\n\n"
+        + split_lines(lines, 3500)[0],
+    )
+    try:
+        await channel.send(embed=embed, view=retry_view())
+    except discord.HTTPException:
+        logger.warning("Could not report the TBR failure", exc_info=True)
+
+
+async def run_tally(
+    client: discord.Client,
+    guild: discord.Guild,
+    service: TbrService,
+    reader: TbrReader,
+    month: str,
+    retry_view: RetryViewFactory,
+) -> bool:
+    """Read, pay and publish a month. Safe to repeat after any interruption.
+
+    Nobody is paid until every list has been read.
+    """
+    async with service.lock:
+        row = await service.month(month)
+        if row is None or row.state == STATE_DONE:
+            return True
+        masterpost = await _open_masterpost(guild, service)
+        if masterpost is None:
+            logger.warning("TBR tally is due but the masterpost is not reachable")
+            return False
+
+        entries = await service.entries(month)
+        lookups = await resolve_member_lookups(
+            guild, [entry.user_id for entry in entries]
+        )
+        failures = []
+        for entry, lookup in zip(entries, lookups):
+            if lookup.absent and not entry.paid:
+                await service.delete_entry(entry.id)
+            elif entry.books is None:
+                reading = await _read_entry(
+                    guild, service, reader, entry, persist=True
+                )
+                if reading is not None and reading.error is not None:
+                    failures.append(reading)
+        if failures:
+            await service.update_month(month, state=STATE_FAILED)
+            await _alert_failure(client, guild, month, failures, retry_view)
+            return False
+
+        members = {
+            entry.user_id: lookup.member for entry, lookup in zip(entries, lookups)
+        }
+        level_ups = []
+        for entry in await service.entries(month):
+            change = await service.pay(entry.id)
+            member = members.get(entry.user_id)
+            if member is None or change is None:
+                continue
+            if change.new_level != change.old_level:
+                await sync_member_roles(
+                    guild, member, change.new_level, client.level_rewards
+                )
+                level_ups.append((member, change.new_level))
+
+        results = [
+            (entry.user_id, tally_of(entry))
+            for entry in await service.entries(month)
+        ]
+        if results:
+            try:
+                for embed in leaderboard_embeds(client, month, results):
+                    await masterpost.send(embed=embed)
+            except discord.HTTPException:
+                logger.warning("Could not post the TBR leaderboard", exc_info=True)
+                return False
+        await service.update_month(month, state=STATE_DONE)
+        for member, level in level_ups:
+            await announce_level_up(masterpost, member, level)
+        return True
+
+
+async def retry_failed(
+    client: discord.Client,
+    guild: discord.Guild,
+    service: TbrService,
+    reader: TbrReader,
+    retry_view: RetryViewFactory,
+) -> list[tuple[str, bool]]:
+    """Run every month that is waiting for a retry."""
+    outcomes = []
+    for row in await service.unfinished_months():
+        if row.state != STATE_FAILED:
+            continue
+        await service.update_month(row.month, state=STATE_OPEN)
+        done = await run_tally(client, guild, service, reader, row.month, retry_view)
+        outcomes.append((row.month, done))
+    return outcomes
+
+
+async def run_due(
+    client: discord.Client,
+    guild: discord.Guild,
+    service: TbrService,
+    reader: TbrReader,
+    retry_view: RetryViewFactory,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Send reminders and run tallies that have come due."""
+    now = now or utcnow()
+    for row in await service.unfinished_months():
+        if row.state != STATE_OPEN:
+            continue
+        due = tally_time(row.month)
+        if now >= due:
+            await run_tally(client, guild, service, reader, row.month, retry_view)
+        elif now >= due - REMINDER_LEAD and not row.reminder_sent:
+            await send_reminder(guild, service, row.month)
+
+
+async def _member_threads(
+    guild: discord.Guild, service: TbrService
+) -> list[discord.Thread]:
+    forum = guild.get_channel(service.forum_channel_id or 0)
+    if not isinstance(forum, discord.ForumChannel):
+        return []
+    threads = {thread.id: thread for thread in forum.threads}
+    async for thread in forum.archived_threads(limit=ARCHIVED_SCAN_LIMIT):
+        threads.setdefault(thread.id, thread)
+    return [
+        thread
+        for thread in threads.values()
+        if service.is_member_thread(thread.id, thread.parent_id)
+    ]
+
+
+async def catch_up(
+    guild: discord.Guild, service: TbrService, *, now: datetime | None = None
+) -> None:
+    """Track lists posted while the bot was offline."""
+    now = now or utcnow()
+    months = months_in_play(now)
+    for thread in await _member_threads(guild, service):
+        for month in months:
+            if join_window(month, service.join_days)[0] > now:
+                continue
+            try:
+                async with service.lock:
+                    row = await service.month(month)
+                    if row is not None and row.state == STATE_DONE:
+                        continue
+                    if await service.entry(month, thread.owner_id) is not None:
+                        continue
+                    message = await find_candidate(
+                        thread, service, month, thread.owner_id
+                    )
+                    if message is not None:
+                        await _track(guild, service, month, thread.owner_id, message)
+            except discord.HTTPException:
+                logger.warning(
+                    "Could not scan TBR thread %s", thread.id, exc_info=True
+                )

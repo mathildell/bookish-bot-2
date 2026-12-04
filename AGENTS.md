@@ -112,6 +112,17 @@ Implemented features:
   member, with a shared filterable list. Feb 29 is celebrated on Feb 28 in
   non-leap years, missed announcements catch up later the same local day, and
   `/birthday force` posts a full celebration on demand.
+- **Monthly TBR** — members post one monthly reading list in their own thread
+  of a TBR forum (first message by the thread owner with the month in a heading,
+  from 3 days before the 1st to a configurable number of days after it). The bot
+  welcomes new threads, reacts to the tracked list, keeps a pinned participant
+  list per month in the masterpost thread, pings participants 2 days before the
+  tally, and at the daily reset on the 1st has the utility model extract each
+  list (read = 1, DNF = 0.5; XP = 500 x share), pays XP once per entry and posts
+  the leaderboard. Any unreadable list holds all payouts and alerts the updates
+  channel with a Retry button. `/tbr` is admin-only (channel, masterpost,
+  window, limit, view, entry set/remove/list, dryrun). The bot is single-server,
+  so the TBR tables have no guild column.
 - **Ping** — `/ping` replies with a friendly note and the bot's latency.
 
 The list of commands from the bot lives in the README.md.
@@ -188,7 +199,8 @@ bot/
                            BiweeklyThemeCard, BiweeklyThemeSuggestion,
                            BiweeklyThemeSetting, ViewMessage, MemberProfile,
                            BotSetting, Reminder, ReminderSnooze, Birthday,
-                           BirthdaySetting, BirthdayMessage, BirthdayImage)
+                           BirthdaySetting, BirthdayMessage, BirthdayImage,
+                           TbrSetting, TbrMonth, TbrEntry)
   notifications.py         level-up, streak-closed and theme-failure announcements
   commands/
     booster.py             /booster root group
@@ -205,6 +217,7 @@ bot/
     birthdays.py           /birthday group + set/remove/list/channel/role, message and
                            image pools, shared content list, force
     tickets.py             /tickets group + panel/close/reopen buttons
+    tbr.py                 /tbr group + tally retry button
     bot.py                 /bot root group (say/edit/react)
     bot_say.py             /bot say (post a message as the bot)
     bot_edit.py            /bot edit (replace a message the bot sent)
@@ -252,6 +265,9 @@ bot/
     biweekly_theme.py      theme deck/schedule/due-post helpers + validation
     tickets.py             ticket settings/tickets + embeds + Reopen button expiry
     view_messages.py       tracked public views (restore/expiry/purge)
+    tbr.py                 monthly TBR window/heading/scoring rules + persistence
+    tbr_reader.py          utility-model extraction of a TBR list
+    tbr_events.py          TBR welcome, tracking, participant list, reminder, tally
     reset.py               bot-wide daily reset clock (reset days, weekly/release/theme timing)
     timezones.py           IANA timezone search/validation + naive-UTC helpers shared by streaks, reminders and birthdays
     weekdays.py            weekday names shared by reminders and themes

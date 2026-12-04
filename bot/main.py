@@ -73,6 +73,7 @@ from .commands.tickets import (
     ensure_sticky as ensure_ticket_sticky,
     tickets_group,
 )
+from .commands.tbr import TbrRetryView, tbr_group
 from .commands.biweekly_theme import (
     ThemeSuggestView,
     ThemeSuggestionReviewView,
@@ -90,6 +91,9 @@ from .notifications import (
 )
 from .services import level as level_service
 from .services import reset
+from .services import tbr_events
+from .services.tbr import TbrService
+from .services.tbr_reader import TbrReader
 from .services.birthdays import BirthdayService
 from .services.booster_react import BoosterReactService, parse_emoji
 from .services.booster_role import BoosterRoleService
@@ -364,6 +368,10 @@ async def run() -> None:
     bot.release_scraper = release_scraper
     bot.member_profiles = member_profiles
     bot.chat = chat_service
+    tbr = TbrService(int(config.guild_id), bot)
+    tbr_reader = TbrReader(chat_service, bot_settings)
+    bot.tbr = tbr
+    bot.tbr_reader = tbr_reader
     # Persistent button on the intro sticky message (works after restarts).
     bot.add_view(IntroduceView())
     # Persistent refresh button on every intro embed (shares one custom id).
@@ -385,6 +393,7 @@ async def run() -> None:
     bot.add_view(StreakLeaderboardFallbackView())
     bot.add_view(ReleaseListFallbackView())
     bot.add_view(ThemeSuggestView())
+    bot.add_view(TbrRetryView())
     bot.add_view(ThemeSuggestionReviewView())
     bot.add_view(RandomizeRerollFallbackView())
 
@@ -405,6 +414,7 @@ async def run() -> None:
     bot.tree.add_command(biweekly_theme_group, guild=guild)
     bot.tree.add_command(chat_command, guild=guild)
     bot.tree.add_command(chatbot_group, guild=guild)
+    bot.tree.add_command(tbr_group, guild=guild)
 
     @bot.event
     async def on_message(message: discord.Message) -> None:
@@ -419,6 +429,11 @@ async def run() -> None:
 
         if not message.content:
             return
+
+        try:
+            await tbr_events.consider_message(message, tbr)
+        except Exception:
+            logger.exception("TBR list detection failed")
 
         # Bot mention chat
         if bot.user is not None and bot.user in message.mentions:
@@ -467,6 +482,8 @@ async def run() -> None:
     # Repost a fixed reference message and pin it in every new forum thread.
     @bot.event
     async def on_thread_create(thread: discord.Thread) -> None:
+        if tbr.is_member_thread(thread.id, thread.parent_id):
+            await tbr_events.welcome_thread(thread, tbr)
         forum_id = getattr(bot, "reference_forum_channel_id", 0)
         if not forum_id or thread.parent_id != forum_id:
             return
@@ -474,9 +491,35 @@ async def run() -> None:
             logger.info("Posted reference message in thread %s", thread.id)
 
     @bot.event
+    async def on_raw_message_delete(
+        payload: discord.RawMessageDeleteEvent,
+    ) -> None:
+        if payload.guild_id != int(config.guild_id):
+            return
+        guild = bot.get_guild(payload.guild_id)
+        if guild is not None and await tbr.entries_for_message(payload.message_id):
+            await tbr_events.handle_deleted_message(guild, tbr, payload.message_id)
+
+    @bot.event
+    async def on_raw_thread_delete(payload: discord.RawThreadDeleteEvent) -> None:
+        if payload.guild_id != int(config.guild_id):
+            return
+        guild = bot.get_guild(payload.guild_id)
+        if guild is None or payload.parent_id != tbr.forum_channel_id:
+            return
+        entries = await tbr.entries_for_thread(payload.thread_id)
+        await tbr_events.drop_entries(guild, tbr, entries)
+
+    @bot.event
     async def on_member_remove(member: discord.Member) -> None:
         if member.guild.id != int(config.guild_id):
             return
+        try:
+            await tbr_events.drop_entries(
+                member.guild, tbr, await tbr.entries_for_user(member.id)
+            )
+        except Exception:
+            logger.exception("Failed to clean up TBR entries on member leave")
         try:
             service = bot.birthdays
             removed, had_linked = await service.remove_birthday_and_unlink_content(member.id)
@@ -1024,6 +1067,26 @@ async def run() -> None:
         except Exception:
             logger.exception("Bi-weekly theme resume failed")
 
+    async def tbr_due_now() -> None:
+        guild = bot.get_guild(int(config.guild_id))
+        if guild is not None:
+            await tbr_events.run_due(bot, guild, tbr, tbr_reader, TbrRetryView)
+
+    @tasks.loop(time=HOURLY_TIMES)
+    async def tbr_hourly() -> None:
+        await tbr_due_now()
+
+    @tbr_hourly.before_loop
+    async def _wait_ready_tbr() -> None:
+        await bot.wait_until_ready()
+        try:
+            guild = bot.get_guild(int(config.guild_id))
+            if guild is not None:
+                await tbr_events.catch_up(guild, tbr)
+            await tbr_due_now()
+        except Exception:
+            logger.exception("TBR catch-up failed")
+
     async def add_streak_today_buttons_now() -> None:
         """Catch up streak reminders posted before the today button existed."""
         rows = await view_messages.active(STREAK_LOG_VIEW_KIND)
@@ -1176,6 +1239,13 @@ async def run() -> None:
             "Weekly leaderboard channel: %s", weekly.channel_id
         )
 
+        await tbr.reload()
+        logger.info(
+            "TBR forum: %s (masterpost %s)",
+            tbr.forum_channel_id,
+            tbr.masterpost_thread_id,
+        )
+
         await biweekly_theme.reload()
         logger.info(
             "Bi-weekly theme channel: %s (weekday %s)",
@@ -1209,6 +1279,8 @@ async def run() -> None:
             post_weekly_leaderboard.start()
         if not post_biweekly_theme.is_running():
             post_biweekly_theme.start()
+        if not tbr_hourly.is_running():
+            tbr_hourly.start()
 
         guild = discord.Object(id=int(config.guild_id))
         try:
