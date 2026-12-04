@@ -162,16 +162,40 @@ async def find_candidate(
     return None
 
 
-async def _mark_tracked(message: discord.Message, service: TbrService) -> None:
-    try:
-        await message.add_reaction(t("tbr.tracking_emoji"))
-        if len(message.content) > service.char_limit:
+async def _check_length(
+    service: TbrService,
+    entry: TbrEntry,
+    message: discord.Message | discord.PartialMessage,
+    content: str,
+) -> None:
+    """Warn the owner each time their list grows past the length limit."""
+    too_long = len(content) > service.char_limit
+    if too_long == bool(entry.length_warned):
+        return
+    if too_long:
+        try:
             await message.reply(
                 t("tbr.long_list", limit=service.char_limit),
                 mention_author=True,
             )
+        except discord.HTTPException:
+            logger.warning(
+                "Could not warn about TBR list %s", message.id, exc_info=True
+            )
+            return
+    await service.set_length_warned(entry.id, too_long)
+
+
+async def _mark_tracked(
+    service: TbrService, month: str, user_id: int, message: discord.Message
+) -> None:
+    try:
+        await message.add_reaction(t("tbr.tracking_emoji"))
     except discord.HTTPException:
         logger.warning("Could not mark TBR list %s", message.id, exc_info=True)
+    entry = await service.entry(month, user_id)
+    if entry is not None:
+        await _check_length(service, entry, message, message.content)
 
 
 async def _unmark(guild: discord.Guild, entry: TbrEntry) -> None:
@@ -194,7 +218,7 @@ async def _track(
     await service.save_entry(
         month, user_id, thread_id=message.channel.id, message_id=message.id
     )
-    await _mark_tracked(message, service)
+    await _mark_tracked(service, month, user_id, message)
     await refresh_roster(guild, service, month)
 
 
@@ -270,7 +294,7 @@ async def _replacement(
     await service.save_entry(
         entry.month, entry.user_id, thread_id=thread.id, message_id=message.id
     )
-    await _mark_tracked(message, service)
+    await _mark_tracked(service, entry.month, entry.user_id, message)
     return message
 
 
@@ -287,6 +311,28 @@ async def handle_deleted_message(
             else:
                 await _replacement(thread, service, entry)
             await refresh_roster(guild, service, entry.month)
+
+
+async def handle_edited_message(
+    guild: discord.Guild, service: TbrService, message_id: int, content: str
+) -> None:
+    """Check the length of a tracked list again after it was edited."""
+    async with service.lock:
+        for entry in await service.entries_for_message(message_id):
+            if entry.paid:
+                continue
+            try:
+                thread = await fetch_thread(guild, entry.thread_id)
+            except discord.HTTPException:
+                logger.warning(
+                    "Could not open TBR thread %s", entry.thread_id, exc_info=True
+                )
+                continue
+            if thread is None:
+                continue
+            await _check_length(
+                service, entry, thread.get_partial_message(message_id), content
+            )
 
 
 def roster_embeds(

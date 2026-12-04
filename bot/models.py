@@ -1141,6 +1141,10 @@ class TbrEntry(Base):
     read_books: Mapped[int | None] = mapped_column(Integer, nullable=True)
     dnf_books: Mapped[int | None] = mapped_column(Integer, nullable=True)
     xp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Whether the owner was told the list is currently over the length limit.
+    length_warned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
     paid: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"
     )

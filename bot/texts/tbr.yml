@@ -8,7 +8,7 @@ tbr:
     You can post it from 3 days before the 1st up to %{days} day(s) after it. I'll react with %{emoji} on the list I'm tracking; only your first one of the month counts.
     Mark your books however you like and keep editing that message. At the end of the month I'll read it and award XP: a finished book is worth 1 point, a DNF half a point.
     If you mistype the heading, post the list again.
-  long_list: "This list is longer than %{limit} characters, so part of it might get cut off when I tally it. Consider shortening it."
+  long_list: "What a daring TBR! Unfortunately, I can't quite keep pace with you: this list is so long that some of its books might get dropped from the tally. Keeping it under %{limit} characters should help me count them all."
   roster:
     title: "TBR participants: %{month}"
     line: "- **%{name}** %{thread}"

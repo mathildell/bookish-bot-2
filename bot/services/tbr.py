@@ -305,8 +305,17 @@ class TbrService:
                 session.add(row)
             row.thread_id = thread_id
             row.message_id = message_id
+            row.length_warned = False
             if not row.paid:
                 row.books = row.read_books = row.dnf_books = None
+            await session.commit()
+
+    async def set_length_warned(self, entry_id: int, warned: bool) -> None:
+        async with session_scope() as session:
+            row = await session.get(TbrEntry, entry_id)
+            if row is None:
+                return
+            row.length_warned = warned
             await session.commit()
 
     async def record_tally(self, entry_id: int, tally: Tally) -> None:

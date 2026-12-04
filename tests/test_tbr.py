@@ -276,6 +276,29 @@ class WelcomeTests(unittest.TestCase):
             self.assertIn("TBR thread", thread.send.await_args.args[0])
 
 
+class LengthWarningTests(unittest.TestCase):
+    def test_warns_each_time_the_list_grows_past_the_limit(self) -> None:
+        service = tbr_service.TbrService(guild_id=1)
+        service.char_limit = 10
+        entry = SimpleNamespace(id=1, length_warned=False)
+
+        async def remember(entry_id, warned):
+            entry.length_warned = warned
+
+        service.set_length_warned = remember
+        message = SimpleNamespace(id=2, reply=AsyncMock())
+
+        def edit(content):
+            asyncio.run(tbr_events._check_length(service, entry, message, content))
+            return message.reply.await_count
+
+        self.assertEqual(edit("short"), 0)
+        self.assertEqual(edit("x" * 11), 1)
+        self.assertEqual(edit("x" * 20), 1)
+        self.assertEqual(edit("short"), 1)
+        self.assertEqual(edit("x" * 11), 2)
+
+
 class CommandTreeTests(unittest.TestCase):
     def test_group_serialises(self) -> None:
         client = discord.Client(intents=discord.Intents.none())

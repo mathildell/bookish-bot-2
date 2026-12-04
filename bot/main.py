@@ -501,6 +501,17 @@ async def run() -> None:
             await tbr_events.handle_deleted_message(guild, tbr, payload.message_id)
 
     @bot.event
+    async def on_raw_message_edit(payload: discord.RawMessageUpdateEvent) -> None:
+        content = payload.data.get("content")
+        if payload.guild_id != int(config.guild_id) or content is None:
+            return
+        guild = bot.get_guild(payload.guild_id)
+        if guild is not None and await tbr.entries_for_message(payload.message_id):
+            await tbr_events.handle_edited_message(
+                guild, tbr, payload.message_id, content
+            )
+
+    @bot.event
     async def on_raw_thread_delete(payload: discord.RawThreadDeleteEvent) -> None:
         if payload.guild_id != int(config.guild_id):
             return

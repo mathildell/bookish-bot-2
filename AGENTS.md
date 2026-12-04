@@ -115,6 +115,7 @@ Implemented features:
 - **Monthly TBR** — members post one monthly reading list in their own thread
   of a TBR forum (first message by the thread owner with the month in a heading,
   from 3 days before the 1st to a configurable number of days after it). The bot
+  warns when a tracked list is or is edited over the length limit,
   welcomes new threads (reposting the
   `/tbr welcome set` message like the buddy-read reference, else built-in text), reacts to the tracked list, keeps a pinned participant
   list per month in the masterpost thread, pings participants 2 days before the

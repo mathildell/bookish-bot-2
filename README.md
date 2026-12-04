@@ -694,7 +694,9 @@ posts it with the month in a `#`, `##` or `###` heading (for example
 `## My March TBR`, abbreviations accepted) between 3 days before the 1st and the
 configured number of days after it (default 7). Only the first list of a month
 counts; the bot reacts to it, and if it is deleted the next qualifying message
-takes over. Edits are not watched for new headings.
+takes over. Edits are not watched for new headings, but a tracked list that is
+edited past the length limit gets the long-list warning (again only if it was
+shortened below the limit in between).
 
 The masterpost thread holds a pinned participant list per month. Two days before
 the end of the month the bot pings the participants there. At the daily reset on
