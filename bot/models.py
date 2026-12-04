@@ -1093,6 +1093,14 @@ class TbrSetting(Base):
     join_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Lists longer than this get a warning that they may be cut off.
     char_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The message reposted and pinned in new member threads; the built-in
+    # welcome text is used while unset.
+    welcome_channel_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
+    welcome_message_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
 
 
 class TbrMonth(Base):

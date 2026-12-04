@@ -16,6 +16,7 @@ from .channels import resolve_updates_channel
 from .embeds import new_embed, set_transparent_image
 from .level_rewards import sync_member_roles
 from .members import resolve_member_lookups
+from .reference import fetch_source_message, repost_and_pin
 from .reset import utcnow
 from .tbr import (
     FULL_SCORE_XP,
@@ -116,7 +117,18 @@ async def _pin(message: discord.Message) -> None:
 
 
 async def welcome_thread(thread: discord.Thread, service: TbrService) -> None:
-    """Post and pin the welcome message in a new member thread."""
+    """Post and pin the welcome message in a new member thread.
+
+    The admins' chosen message is fetched fresh so edits to it are picked up;
+    the built-in text covers it being unset or unusable.
+    """
+    source = await fetch_source_message(
+        service.client,
+        service.welcome_channel_id or 0,
+        service.welcome_message_id or 0,
+    )
+    if source is not None and await repost_and_pin(source, thread):
+        return
     try:
         message = await thread.send(
             t(

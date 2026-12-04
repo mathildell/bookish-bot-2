@@ -115,13 +115,14 @@ Implemented features:
 - **Monthly TBR** — members post one monthly reading list in their own thread
   of a TBR forum (first message by the thread owner with the month in a heading,
   from 3 days before the 1st to a configurable number of days after it). The bot
-  welcomes new threads, reacts to the tracked list, keeps a pinned participant
+  welcomes new threads (reposting the
+  `/tbr welcome set` message like the buddy-read reference, else built-in text), reacts to the tracked list, keeps a pinned participant
   list per month in the masterpost thread, pings participants 2 days before the
   tally, and at the daily reset on the 1st has the utility model extract each
   list (read = 1, DNF = 0.5; XP = 500 x share), pays XP once per entry and posts
   the leaderboard. Any unreadable list holds all payouts and alerts the updates
   channel with a Retry button. `/tbr` is admin-only (channel, masterpost,
-  window, limit, view, entry set/remove/list, dryrun). The bot is single-server,
+  welcome, window, limit, view, entry set/remove/list, dryrun). The bot is single-server,
   so the TBR tables have no guild column.
 - **Ping** — `/ping` replies with a friendly note and the bot's latency.
 

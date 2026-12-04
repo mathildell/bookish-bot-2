@@ -41,6 +41,7 @@ tbr:
     model_unavailable: "the model could not be reached"
     unreadable_reply: "the model's answer could not be understood"
     not_configured: "Set the TBR forum and masterpost first."
+    bad_welcome_link: "I couldn't use that link: it must point to a message I can read that has text or an embed."
     not_in_forum: "That thread is not in the TBR forum."
     bad_message: "I couldn't use that link: it must point to a message by %{user} in one of the TBR member threads."
     bad_month: "`%{value}` isn't a month. Use a month name or YYYY-MM."
@@ -64,6 +65,13 @@ tbr:
       description: "Set how many days after the 1st a list can still be posted"
       param_days: "Days after the 1st"
       success: "Lists can now be posted up to %{days} day(s) after the 1st."
+  welcome_message:
+    group_description: "The message posted in new TBR threads"
+    set:
+      description: "Set the message that is reposted and pinned in new TBR threads"
+      param_message: "Link to the message, or 'none' to use the built-in text"
+      success: "New TBR threads will get a copy of %{link}."
+      cleared: "New TBR threads will get the built-in welcome text."
   limit:
     group_description: "The long list warning"
     set:
@@ -77,7 +85,9 @@ tbr:
       Masterpost: %{masterpost}
       Join window: 3 days before the 1st to %{days} day(s) after it
       Long list warning: %{limit} characters
+      Welcome message: %{welcome}
     unset: "not set"
+    welcome_default: "built-in text"
   entry:
     group_description: "Tracked TBR lists"
     param_member: "The member"

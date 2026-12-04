@@ -687,7 +687,9 @@ updates channel and that run is skipped; there is no fallback image.
 ## Monthly TBR
 
 Members keep a monthly "to be read" list in their own thread of a TBR forum.
-New threads get a pinned welcome message. A list counts when the thread owner
+New threads get a pinned welcome message: a copy of the message chosen with
+`/tbr welcome set` (its text and embeds, read fresh each time so edits apply),
+or a built-in text while none is set (`message: none` goes back to it). A list counts when the thread owner
 posts it with the month in a `#`, `##` or `###` heading (for example
 `## My March TBR`, abbreviations accepted) between 3 days before the 1st and the
 configured number of days after it (default 7). Only the first list of a month
@@ -706,6 +708,7 @@ dropped from unfinished months.
 ```
 /tbr channel set forum:
 /tbr masterpost set thread:
+/tbr welcome set message:
 /tbr window set days:
 /tbr limit set characters:
 /tbr view

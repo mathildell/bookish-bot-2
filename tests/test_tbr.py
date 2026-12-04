@@ -253,6 +253,29 @@ class TallyTests(unittest.TestCase):
         masterpost.send.assert_not_called()
 
 
+class WelcomeTests(unittest.TestCase):
+    def _welcome(self, source):
+        service = tbr_service.TbrService(guild_id=1)
+        thread = SimpleNamespace(id=1, send=AsyncMock())
+        with patch.object(
+            tbr_events, "fetch_source_message", AsyncMock(return_value=source)
+        ):
+            asyncio.run(tbr_events.welcome_thread(thread, service))
+        return thread
+
+    def test_reposts_and_pins_the_chosen_message(self) -> None:
+        source = SimpleNamespace(id=2, content="Hello readers", embeds=[])
+        thread = self._welcome(source)
+        thread.send.assert_awaited_once_with(content="Hello readers", embeds=None)
+        thread.send.return_value.pin.assert_awaited_once()
+
+    def test_falls_back_to_the_built_in_text(self) -> None:
+        for source in (None, SimpleNamespace(id=2, content="", embeds=[])):
+            thread = self._welcome(source)
+            thread.send.assert_awaited_once()
+            self.assertIn("TBR thread", thread.send.await_args.args[0])
+
+
 class CommandTreeTests(unittest.TestCase):
     def test_group_serialises(self) -> None:
         client = discord.Client(intents=discord.Intents.none())
@@ -260,7 +283,16 @@ class CommandTreeTests(unittest.TestCase):
         payload = tbr_commands.tbr_group.to_dict(tree)
         self.assertEqual(
             {option["name"] for option in payload["options"]},
-            {"channel", "masterpost", "window", "limit", "entry", "view", "dryrun"},
+            {
+                "channel",
+                "masterpost",
+                "welcome",
+                "window",
+                "limit",
+                "entry",
+                "view",
+                "dryrun",
+            },
         )
 
 

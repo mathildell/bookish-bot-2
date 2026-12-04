@@ -7,6 +7,7 @@ from discord import app_commands
 
 from ..client import bot_of
 from ..services.embeds import new_embed, set_transparent_image
+from ..services.reference import fetch_source_message, reference_payload
 from ..services.reset import clock
 from ..services.tbr import (
     MAX_CHAR_LIMIT,
@@ -32,6 +33,7 @@ from ..texts import t
 from .bot_say import parse_message_link
 from .checks import is_admin, require_admin
 from .listing import send_paginated
+from .settings import CLEAR
 
 tbr_group = app_commands.Group(name="tbr", description=t("tbr.group_description"))
 channel_group = app_commands.Group(
@@ -44,6 +46,11 @@ masterpost_group = app_commands.Group(
 )
 window_group = app_commands.Group(
     name="window", description=t("tbr.window.group_description"), parent=tbr_group
+)
+welcome_group = app_commands.Group(
+    name="welcome",
+    description=t("tbr.welcome_message.group_description"),
+    parent=tbr_group,
 )
 limit_group = app_commands.Group(
     name="limit", description=t("tbr.limit.group_description"), parent=tbr_group
@@ -153,6 +160,33 @@ async def set_masterpost(
     await _reply(interaction, "tbr.masterpost.set.success", thread=thread.mention)
 
 
+@welcome_group.command(
+    name="set", description=t("tbr.welcome_message.set.description")
+)
+@app_commands.describe(message=t("tbr.welcome_message.set.param_message"))
+async def set_welcome(interaction: discord.Interaction, message: str) -> None:
+    if not await require_admin(interaction):
+        return
+    service = _service(interaction)
+    if message.strip().lower() == CLEAR:
+        await service.set_welcome_message(None, None)
+        await _reply(interaction, "tbr.welcome_message.set.cleared")
+        return
+    parsed = parse_message_link(message)
+    if parsed is None:
+        await _reply(interaction, "tbr.errors.bad_welcome_link")
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    source = await fetch_source_message(interaction.client, *parsed)
+    if source is None or reference_payload(source) is None:
+        await _reply(interaction, "tbr.errors.bad_welcome_link")
+        return
+    await service.set_welcome_message(*parsed)
+    await _reply(
+        interaction, "tbr.welcome_message.set.success", link=source.jump_url
+    )
+
+
 @window_group.command(name="set", description=t("tbr.window.set.description"))
 @app_commands.describe(days=t("tbr.window.set.param_days"))
 async def set_window(
@@ -192,6 +226,13 @@ async def view(interaction: discord.Interaction) -> None:
         else unset,
         days=service.join_days,
         limit=service.char_limit,
+        welcome=jump_url(
+            interaction.guild_id,
+            service.welcome_channel_id,
+            service.welcome_message_id,
+        )
+        if service.welcome_message_id
+        else t("tbr.view.welcome_default"),
     )
 
 

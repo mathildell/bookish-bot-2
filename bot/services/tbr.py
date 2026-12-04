@@ -198,6 +198,8 @@ class TbrService:
         self.masterpost_thread_id: int | None = None
         self.join_days = DEFAULT_JOIN_DAYS
         self.char_limit = DEFAULT_CHAR_LIMIT
+        self.welcome_channel_id: int | None = None
+        self.welcome_message_id: int | None = None
         # Serialises tracking changes and the tally against each other.
         self.lock = asyncio.Lock()
 
@@ -215,6 +217,8 @@ class TbrService:
         self.masterpost_thread_id = row.masterpost_thread_id if row else None
         self.join_days = (row.join_days if row else None) or DEFAULT_JOIN_DAYS
         self.char_limit = (row.char_limit if row else None) or DEFAULT_CHAR_LIMIT
+        self.welcome_channel_id = row.welcome_channel_id if row else None
+        self.welcome_message_id = row.welcome_message_id if row else None
 
     async def set_forum_channel(self, channel_id: int) -> None:
         await self._update_settings(forum_channel_id=channel_id)
@@ -231,6 +235,15 @@ class TbrService:
     async def set_char_limit(self, limit: int) -> None:
         await self._update_settings(char_limit=limit)
         self.char_limit = limit
+
+    async def set_welcome_message(
+        self, channel_id: int | None, message_id: int | None
+    ) -> None:
+        await self._update_settings(
+            welcome_channel_id=channel_id, welcome_message_id=message_id
+        )
+        self.welcome_channel_id = channel_id
+        self.welcome_message_id = message_id
 
     async def month(self, month: str) -> TbrMonth | None:
         async with session_scope() as session:

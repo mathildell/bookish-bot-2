@@ -38,10 +38,10 @@ async def _resolve_channel(
     return channel
 
 
-async def fetch_reference(bot: discord.Client) -> discord.Message | None:
-    """Fetch the configured reference message, or ``None`` on failure."""
-    channel_id = getattr(bot, "reference_channel_id", 0)
-    message_id = getattr(bot, "reference_message_id", 0)
+async def fetch_source_message(
+    bot: discord.Client, channel_id: int, message_id: int
+) -> discord.Message | None:
+    """Fetch a message to be reposted, or ``None`` on failure."""
     if not channel_id or not message_id:
         return None
 
@@ -59,14 +59,19 @@ async def fetch_reference(bot: discord.Client) -> discord.Message | None:
         return None
 
 
-async def post_reference(
-    bot: discord.Client, target: discord.abc.Messageable
-) -> bool:
-    """Repost the reference message into ``target`` and pin it."""
-    message = await fetch_reference(bot)
-    if message is None:
-        return False
+async def fetch_reference(bot: discord.Client) -> discord.Message | None:
+    """Fetch the configured reference message, or ``None`` on failure."""
+    return await fetch_source_message(
+        bot,
+        getattr(bot, "reference_channel_id", 0),
+        getattr(bot, "reference_message_id", 0),
+    )
 
+
+async def repost_and_pin(
+    message: discord.Message, target: discord.abc.Messageable
+) -> bool:
+    """Repost ``message``'s content and embeds into ``target`` and pin the copy."""
     payload = reference_payload(message)
     if payload is None:
         logger.warning("Reference message %s has nothing to repost", message.id)
@@ -85,3 +90,11 @@ async def post_reference(
             "Could not pin reference message %s", sent.id, exc_info=True
         )
     return True
+
+
+async def post_reference(
+    bot: discord.Client, target: discord.abc.Messageable
+) -> bool:
+    """Repost the reference message into ``target`` and pin it."""
+    message = await fetch_reference(bot)
+    return message is not None and await repost_and_pin(message, target)
