@@ -7,18 +7,41 @@ it only extracts, and scoring stays in code.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ..texts import t
 from .chat import ChatError, ChatService
 from .settings import BotSettingsService
-from .tbr import STATUS_TBR, STATUSES, Book
+from .tbr import STATUS_TBR, STATUSES, Book, shorten_emojis
 
 REPLY_MAX_TOKENS = 2000
+# Long lists take minutes on a CPU-only server, and nobody is waiting on them.
+READ_TIMEOUT_SECONDS = 300
 LEGEND_MAX_TOKENS = 600
 LEGEND_MAX_PAIRS = 20
 LEGEND_SYMBOL_LENGTH = 40
+# Headings, bullets and numbering are layout, never a reader's symbol.
+_MARKDOWN_MARKER_RE = re.compile(r"#{1,3}|-#|[-*+>•]|\d+[.)]")
+# A legend tells states apart; one lone state is more likely a title.
+LEGEND_MIN_STATUSES = 2
+# What separates the entries of a legend written on one line.
+_ENTRY_SPLIT_RE = re.compile(r"[|;,\u2022\u00b7]| / ")
+_EMOJI_NAME_RE = re.compile(r":\w+:")
+_NEGATED_RE = re.compile(
+    r"\b(?:(?:did not|didn't|not) finish(?:ed)?|not (?:yet )?(?:read|started)"
+    r"|to read|unread)\b"
+)
+_STATUS_WORDS = {
+    "read": re.compile(r"\b(?:read|finished|done|completed?)\b"),
+    "dnf": re.compile(
+        r"\b(?:dnf(?:s|ed|'d)?|did not finish|didn't finish|abandon\w*"
+        r"|gave up|dropped)\b"
+    ),
+    "reading": re.compile(r"\b(?:reading|current\w*|in progress|started)\b"),
+    "tbr": re.compile(r"\b(?:tbr|not (?:yet )?(?:read|started)|to read|unread)\b"),
+}
 
 
 class TbrReadError(Exception):
@@ -37,7 +60,7 @@ class Legend:
     lines: list[str]
 
 
-def _reply_list(reply: str, key: str) -> tuple[dict, list]:
+def _reply_list(reply: str, key: str) -> list:
     start, end = reply.find("{"), reply.rfind("}")
     try:
         data = json.loads(reply[start : end + 1]) if 0 <= start < end else None
@@ -45,36 +68,93 @@ def _reply_list(reply: str, key: str) -> tuple[dict, list]:
         data = None
     if not isinstance(data, dict) or not isinstance(data.get(key), list):
         raise TbrReadError("tbr.errors.unreadable_reply")
-    return data, data[key]
+    return data[key]
+
+
+def model_view(content: str) -> str:
+    """A post as the model should see it.
+
+    Emoji ids are shortened and purely decorative lines dropped, as the model
+    otherwise lists rows of emojis as books.
+    """
+    return "\n".join(
+        line
+        for line in shorten_emojis(content).splitlines()
+        if not line.strip()
+        or any(char.isalnum() for char in _EMOJI_NAME_RE.sub("", line))
+    )
+
+
+def _explains(line: str, symbol: str, status: str) -> bool:
+    """Whether ``line`` puts ``symbol`` next to words meaning ``status``."""
+    return any(
+        symbol in entry and _means(entry.replace(symbol, " ", 1), status)
+        for entry in _ENTRY_SPLIT_RE.split(line)
+    )
+
+
+def _means(text: str, status: str) -> bool:
+    words = _EMOJI_NAME_RE.sub(" ", text).lower()
+    if status in ("read", "reading"):
+        words = _NEGATED_RE.sub(" ", words)
+    return bool(_STATUS_WORDS[status].search(words))
+
+
+def _legend_item(item: dict) -> tuple[str, str]:
+    """A symbol and its status from one reply item.
+
+    Models sometimes answer ``{symbol: meaning}`` instead.
+    """
+    if "symbol" in item or len(item) != 1:
+        symbol = str(item.get("symbol") or "").strip()
+        return symbol, str(item.get("status") or "").strip().lower()
+    [(symbol, meaning)] = item.items()
+    status = next(
+        (status for status in _STATUS_WORDS if _means(str(meaning), status)), ""
+    )
+    return str(symbol).strip(), status
 
 
 def parse_legend(reply: str, content: str) -> Legend:
-    """The legend in a model reply, checked against the post it came from."""
-    data, items = _reply_list(reply, "legend")
-    pairs = []
+    """The legend in a model reply, keeping only what the post really says.
+
+    Small models invent legends for posts that have none.
+    """
+    items = _reply_list(reply, "legend")
+    pairs: list[dict] = []
+    lines: list[str] = []
     for item in items[:LEGEND_MAX_PAIRS]:
         if not isinstance(item, dict):
             continue
-        symbol = str(item.get("symbol") or "").strip()[:LEGEND_SYMBOL_LENGTH]
-        status = str(item.get("status") or "").strip().lower()
-        if symbol and status in STATUSES:
-            pairs.append({"symbol": symbol, "status": status})
-    quoted = data.get("lines")
-    lines = [
-        line.strip()
-        for value in (quoted if isinstance(quoted, list) else [])
-        for line in str(value).splitlines()
-        if line.strip()
-    ]
-    # A misquoted line could never be checked, so trust none of them.
-    if not pairs or any(line not in content for line in lines):
-        lines = []
+        symbol, status = _legend_item(item)
+        symbol = symbol[:LEGEND_SYMBOL_LENGTH]
+        if (
+            not symbol
+            or _MARKDOWN_MARKER_RE.fullmatch(symbol)
+            or status not in STATUSES
+        ):
+            continue
+        found = next(
+            (
+                line.strip()
+                for line in content.splitlines()
+                if _explains(line, symbol, status)
+            ),
+            None,
+        )
+        if found is None:
+            continue
+        pairs.append({"symbol": symbol, "status": status})
+        if found not in lines:
+            lines.append(found)
+    if len({pair["status"] for pair in pairs}) < LEGEND_MIN_STATUSES:
+        return Legend([], [])
     return Legend(pairs, lines)
 
 
 def parse_books(reply: str) -> list[Book]:
     """The books in a model reply; unknown statuses count as untouched."""
-    _, items = _reply_list(reply, "books")
+    items = _reply_list(reply, "books")
     books = []
     for item in items:
         if not isinstance(item, dict):
@@ -90,7 +170,9 @@ def parse_books(reply: str) -> list[Book]:
 
 
 def legend_text(pairs: Sequence[dict]) -> str:
-    return ", ".join(f"{pair['symbol']} = {pair['status']}" for pair in pairs)
+    return ", ".join(
+        f"{shorten_emojis(pair['symbol'])} = {pair['status']}" for pair in pairs
+    )
 
 
 class TbrReader:
@@ -105,9 +187,13 @@ class TbrReader:
         prompt = t("tbr.reader.prompt")
         if hints:
             prompt += "\n" + t("tbr.reader.hints", legend=legend_text(hints))
-        return parse_books(await self._complete(prompt, content, REPLY_MAX_TOKENS))
+        reply = await self._complete(
+            prompt, model_view(content), REPLY_MAX_TOKENS
+        )
+        return parse_books(reply)
 
     async def read_legend(self, content: str) -> Legend:
+        content = model_view(content)
         if not content.strip():
             return Legend([], [])
         reply = await self._complete(
@@ -120,7 +206,10 @@ class TbrReader:
             raise TbrReadError("tbr.errors.chatbot_off")
         try:
             return await self._chat.complete_json(
-                prompt, content, max_tokens=max_tokens
+                prompt,
+                content,
+                max_tokens=max_tokens,
+                timeout=READ_TIMEOUT_SECONDS,
             )
         except ChatError as exc:
             raise TbrReadError("tbr.errors.model_unavailable") from exc

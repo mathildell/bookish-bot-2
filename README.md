@@ -702,20 +702,25 @@ shortened below the limit in between). The warning has a Dismiss button that
 only the thread owner can use to delete it. While the list is over the limit it
 also carries a ⚠️ reaction, removed once an edit brings it back under.
 
-The masterpost thread holds a pinned participant list per month, titled with
-the month's emoji (`/tbr emoji set`, 📚 while unset) and carrying a 🔄 button
-that redraws it. Each participant's entry links to their tracked list message. The list is deleted when the month's results are posted. Two days before
-the end of the month the bot pings the participants there. At the daily reset on
-the 1st the chatbot's utility model reads every list: a finished book is worth 1
-point, a DNF 0.5, anything else 0. The legend in the first post of a member's
-thread is read once, saved, and handed to the model as an older hint (the
-current list comes first). It is read again at the next tally only if an edit
-changes the legend's lines (or edits a post that had none); a saved legend
-survives its post losing it, and is forgotten when the member leaves. Members earn the maximum XP (`/tbr xp set`, default 500) times the share of points
-and a leaderboard of everyone, laid out like the XP leaderboard with the level
+The masterpost thread holds a pinned participant list per month, titled with the
+month's emoji (`/tbr emoji set`, 📚 while unset) and carrying a 🔄 button that
+redraws it. Each participant's entry links to their tracked list message. The
+list is deleted when the month's results are posted. Two days before the end of
+the month the bot pings the participants there. At the daily reset on the 1st
+the chatbot's utility model reads every list: a finished book is worth 1 point,
+a DNF 0.5, anything else 0. Each model request here may take up to five minutes,
+and the model's thinking mode is off. Custom emojis reach the model as `:name:`.
+Decorative emoji rows are left out, and a legend only counts if the post spells
+out at least two different statuses in words. The legend in the first post of a
+member's thread is read once, saved, and handed to the model as an older hint
+(the current list comes first). It is read again at the next tally only if an
+edit changes the legend's lines (or edits a post that had none); a saved legend
+survives its post losing it, and is forgotten when the member leaves. Members
+earn the maximum XP (`/tbr xp set`, default 500) times the share of points and a
+leaderboard of everyone, laid out like the XP leaderboard with the level
 progress earned, is posted in the masterpost. Members whose XP is frozen receive
-nothing; their XP is shown struck out with an ice cube. If a list cannot be
-read (model down or chatbot off) nobody is paid yet; the updates channel gets an
+nothing; their XP is shown struck out with an ice cube. If a list cannot be read
+(model down or chatbot off) nobody is paid yet; the updates channel gets an
 alert with a Retry button. Members who leave, or whose thread is deleted, are
 dropped from unfinished months.
 

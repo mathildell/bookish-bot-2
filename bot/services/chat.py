@@ -290,8 +290,13 @@ class ChatService:
         role = "assistant" if author_id == self.bot_user_id else "user"
         return {"role": role, "content": entry.get("message", "")}
 
-    async def _request_completion(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """POST the payload (one request at a time) and return the JSON body."""
+    async def _request_completion(
+        self, payload: dict[str, Any], *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        """POST the payload (one request at a time) and return the JSON body.
+
+        ``timeout`` extends the configured limit for slow requests.
+        """
         url = f"{self.base_url}/chat/completions"
         logger.info(
             "LLM request (model=%s, messages=%d):\n%s",
@@ -300,9 +305,10 @@ class ChatService:
             curl_command(url, payload),
         )
         session = await self._get_session()
+        limit = aiohttp.ClientTimeout(total=max(timeout or 0, self.timeout_seconds))
         async with self._lock:
             try:
-                async with session.post(url, json=payload) as resp:
+                async with session.post(url, json=payload, timeout=limit) as resp:
                     if resp.status >= 400:
                         text = await resp.text()
                         logger.warning("Chat API error %s: %s", resp.status, text[:200])
@@ -352,7 +358,12 @@ class ChatService:
         return self.truncate_reply(reply, REPLY_MAX_LENGTH)
 
     async def complete_json(
-        self, system: str, user_message: str, *, max_tokens: int = 300
+        self,
+        system: str,
+        user_message: str,
+        *,
+        max_tokens: int = 300,
+        timeout: float | None = None,
     ) -> str:
         """A deterministic, JSON-only completion for structured extraction.
 
@@ -369,9 +380,12 @@ class ChatService:
             "max_tokens": max_tokens,
             "stream": False,
             "response_format": {"type": "json_object"},
+            # Thinking models would otherwise spend the time and token budget
+            # reasoning before answering.
+            "reasoning_effort": "none",
             "options": {"num_ctx": self.num_ctx},
         }
-        data = await self._request_completion(payload)
+        data = await self._request_completion(payload, timeout=timeout)
         reply = self.clean_reply(self.extract_reply(data))
         if not reply:
             raise ChatUnavailableError()

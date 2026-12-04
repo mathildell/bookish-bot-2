@@ -15,8 +15,8 @@ tbr:
     emoji: "✅"
     not_owner: "Only the owner of this thread can dismiss that."
   roster:
-    title: "## %{emoji} %{month} TBR participants %{emoji2}"
-    line: "- **%{user}** [monthly planning](%{link})"
+    title: "## %{emoji} %{month} participants %{emoji2}"
+    line: "- **%{user} -** [monthly planning](%{link})"
     refresh_emoji: "🔄"
     closed: "This participant list can no longer be refreshed."
     empty: "Nobody is taking part yet."
@@ -43,15 +43,17 @@ tbr:
       Reply with JSON only, shaped as {"books": [{"title": "...", "status": "read"}]}.
       status is one of "read" (finished), "dnf" (did not finish, abandoned), "reading" (in progress) or "tbr" (not started).
       Work out what each emoji, symbol or text style means from a legend in the message if there is one, otherwise from context. Star ratings usually mean the book was read. Struck-through titles usually mean dnf unless the legend says otherwise.
+      Crossed-out (~~struck-through~~) titles are still books on the list: always include them.
+      Books under a "Current Reads" heading are "reading": they are not finished yet.
       The legend, headings, notes and chatter are not books. List every book exactly once. If you cannot tell a book's status, use "tbr".
     hints: |-
       Older notes on this reader's symbols: %{legend}.
       They may be outdated. A legend in the list comes first, then how symbols are clearly used in the list; use these notes only for what is still unclear. They are not books.
     legend_prompt: |-
       The user message is a post from a reader's book list thread, written in Discord markdown. Find its legend: the explanation of what emojis, symbols or text styles mean for reading progress.
-      Reply with JSON only, shaped as {"legend": [{"symbol": "...", "status": "read"}], "lines": ["..."]}.
+      Reply with JSON only, shaped as {"legend": [{"symbol": "...", "status": "read"}]}.
       status is one of "read" (finished), "dnf" (did not finish, abandoned), "reading" (in progress) or "tbr" (not started).
-      "lines" holds the lines of the post that make up the legend, copied exactly. Books are not part of the legend. Only report what the post explains; if it has no legend, reply with empty lists.
+      Books are not part of the legend. Most posts have no legend: only report what the post explains in words, and otherwise reply with an empty list.
   errors:
     chatbot_off: "the chatbot is switched off"
     model_unavailable: "the model could not be reached"

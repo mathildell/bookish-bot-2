@@ -69,6 +69,7 @@ _MONTH_WORDS = {
 _HEADING_RE = re.compile(r"^#{1,3} +(.+)$", re.MULTILINE)
 _WORD_RE = re.compile(r"[A-Za-z]+")
 _MONTH_ID_RE = re.compile(r"(\d{4})-(\d{1,2})")
+_EMOJI_CODE_RE = re.compile(r"<a?:(\w+):\d+>")
 
 
 @dataclass(frozen=True)
@@ -221,6 +222,11 @@ def parse_month(raw: str | None, today: date) -> str | None:
     return month_id(year, number)
 
 
+def shorten_emojis(text: str) -> str:
+    """Custom emoji codes as ``:name:``; their long ids confuse small models."""
+    return _EMOJI_CODE_RE.sub(r":\1:", text or "")
+
+
 def content_hash(content: str) -> str:
     return hashlib.sha256((content or "").encode()).hexdigest()
 
@@ -231,7 +237,9 @@ def legend_intact(lines: Sequence[str], content: str) -> bool:
     A post without known legend lines never counts as intact, so any change
     to it gets read again.
     """
-    return bool(lines) and all(line in content for line in lines)
+    # Lines were quoted from the post as the model saw it.
+    seen = shorten_emojis(content)
+    return bool(lines) and all(line in seen for line in lines)
 
 
 class TbrService:

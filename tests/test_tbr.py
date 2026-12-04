@@ -6,6 +6,7 @@ No network, database or Discord connection is required.
 from __future__ import annotations
 
 import asyncio
+import json
 import unittest
 from datetime import date, datetime
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ import discord
 from bot.commands import tbr as tbr_commands
 from bot.services import tbr as tbr_service
 from bot.services import tbr_events, tbr_reader
+from bot.services.chat import ChatService
 from bot.services.level import LevelChangeResult
 from bot.services.members import MemberLookup
 from bot.services.text import placement
@@ -156,6 +158,19 @@ class ReaderTests(unittest.TestCase):
         with self.assertRaises(tbr_reader.TbrReadError):
             asyncio.run(reader.read("## March"))
         chat.complete_json.assert_not_called()
+
+
+class ModelRequestTests(unittest.TestCase):
+    def test_lists_get_a_longer_limit_and_no_thinking(self) -> None:
+        chat = ChatService({"timeout_seconds": 60})
+        chat._request_completion = AsyncMock(
+            return_value={"choices": [{"message": {"content": '{"books": []}'}}]}
+        )
+        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
+        asyncio.run(reader.read("## March"))
+        call = chat._request_completion.await_args
+        self.assertEqual(call.args[0]["reasoning_effort"], "none")
+        self.assertEqual(call.kwargs["timeout"], tbr_reader.READ_TIMEOUT_SECONDS)
 
 
 class ReminderTests(unittest.TestCase):
@@ -416,21 +431,63 @@ class TrackingEmojiTests(unittest.TestCase):
 class LegendTests(unittest.TestCase):
     post = "## March\nKey: V = read\nX = dnf\n- Dune V"
 
-    def test_parses_pairs_and_quoted_lines(self) -> None:
-        legend = tbr_reader.parse_legend(
-            '{"legend": [{"symbol": "V", "status": "Read"},'
-            ' {"symbol": "?", "status": "nope"}], "lines": ["Key: V = read"]}',
-            self.post,
+    @staticmethod
+    def _reply(*pairs) -> str:
+        return json.dumps(
+            {"legend": [{"symbol": s, "status": status} for s, status in pairs]}
         )
-        self.assertEqual(legend.pairs, [{"symbol": "V", "status": "read"}])
-        self.assertEqual(legend.lines, ["Key: V = read"])
 
-    def test_misquoted_lines_are_dropped(self) -> None:
+    def test_keeps_pairs_the_post_explains_and_their_lines(self) -> None:
         legend = tbr_reader.parse_legend(
-            '{"legend": [{"symbol": "V", "status": "read"}], "lines": ["V: done"]}',
-            self.post,
+            self._reply(("V", "Read"), ("X", "dnf"), ("?", "tbr")), self.post
         )
-        self.assertEqual(legend.lines, [])
+        self.assertEqual([pair["symbol"] for pair in legend.pairs], ["V", "X"])
+        self.assertEqual(legend.lines, ["Key: V = read", "X = dnf"])
+
+    def test_accepts_symbol_to_meaning_replies(self) -> None:
+        post = ":a: Not Started\n:b: Currently Reading\n:c: Finished\n:d: DNF"
+        meanings = ("Not Started", "Currently Reading", "Finished", "DNF")
+        reply = json.dumps(
+            {"legend": [{s: m} for s, m in zip((":a:", ":b:", ":c:", ":d:"), meanings)]}
+        )
+        self.assertEqual(
+            [p["status"] for p in tbr_reader.parse_legend(reply, post).pairs],
+            ["tbr", "reading", "read", "dnf"],
+        )
+
+    def test_one_line_legends_keep_each_entry_apart(self) -> None:
+        post = "legend: V read | X dnf | o in progress"
+        legend = tbr_reader.parse_legend(
+            self._reply(("V", "read"), ("X", "read"), ("X", "dnf"), ("o", "reading")),
+            post,
+        )
+        self.assertEqual(
+            [(p["symbol"], p["status"]) for p in legend.pairs],
+            [("V", "read"), ("X", "dnf"), ("o", "reading")],
+        )
+
+    def test_a_title_is_not_a_legend(self) -> None:
+        legend = tbr_reader.parse_legend(
+            self._reply(("*", "reading"), ("~", "reading")), "* ~ December Reading ~ *"
+        )
+        self.assertEqual(legend.pairs, [])
+
+    def test_invented_legends_are_dropped(self) -> None:
+        post = (
+            ":snow: December TBR\n- Dune \u2705\n- Emma \u2705\n"
+            "**DNFs**\n:y_green: Not Started"
+        )
+        for pairs in (
+            [("\u2705", "read"), ("-", "dnf")],
+            [(":snow:", "tbr"), ("DNFs", "dnf")],
+            [(":y_green:", "reading"), (":snow:", "tbr")],
+        ):
+            legend = tbr_reader.parse_legend(self._reply(*pairs), post)
+            self.assertEqual(legend, tbr_reader.Legend([], []), pairs)
+
+    def test_decorative_lines_are_hidden_from_the_model(self) -> None:
+        content = "<a:spin:1> <:flower:2>\n\n-\n- 1984 <:ok:3>"
+        self.assertEqual(tbr_reader.model_view(content), "\n- 1984 :ok:")
 
     def test_only_changed_legend_lines_call_for_a_new_reading(self) -> None:
         lines = ["Key: V = read", "X = dnf"]
@@ -439,6 +496,22 @@ class LegendTests(unittest.TestCase):
             tbr_service.legend_intact(lines, self.post.replace("dnf", "read"))
         )
         self.assertFalse(tbr_service.legend_intact([], self.post))
+
+    def test_emoji_ids_are_hidden_from_the_model(self) -> None:
+        chat = SimpleNamespace(complete_json=AsyncMock(return_value='{"books": []}'))
+        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
+        asyncio.run(
+            reader.read(
+                "<:check_green:146> Dune <a:spin:99>",
+                [{"symbol": "<:tbr:5>", "status": "tbr"}],
+            )
+        )
+        prompt, content = chat.complete_json.await_args.args
+        self.assertEqual(content, ":check_green: Dune :spin:")
+        self.assertIn(":tbr: = tbr", prompt)
+        self.assertTrue(
+            tbr_service.legend_intact([":ok: = read"], "<:ok:12> = read")
+        )
 
     def test_hints_reach_the_model(self) -> None:
         chat = SimpleNamespace(complete_json=AsyncMock(return_value='{"books": []}'))
@@ -498,12 +571,12 @@ class MasterpostEmbedTests(unittest.TestCase):
         [embed] = tbr_events.roster_embeds(self.client, 1, "2026-12", [entry], "X")
         self.assertEqual(
             embed.description,
-            "## X December 2026 TBR participants X\n"
-            "- **<@5>** [monthly planning](https://discord.com/channels/1/6/7)",
+            "## X December 2026 participants X\n"
+            "- **<@5> -** [monthly planning](https://discord.com/channels/1/6/7)",
         )
         [embed] = tbr_events.roster_embeds(self.client, 1, "2026-12", [], "X", "Y")
         self.assertTrue(
-            embed.description.startswith("## X December 2026 TBR participants Y")
+            embed.description.startswith("## X December 2026 participants Y")
         )
 
     def test_results_use_the_emoji_and_maximum_xp(self) -> None:

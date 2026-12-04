@@ -577,10 +577,9 @@ async def _legend_hints(
         logger.warning("Could not open TBR first post %s", thread.id, exc_info=True)
         return previous
     except TbrReadError as exc:
-        # A garbled answer must not hold up payouts; it is asked again later.
-        if exc.key != "tbr.errors.unreadable_reply":
-            raise
-        logger.warning("Unreadable legend answer for TBR thread %s", thread.id)
+        # Hints are optional, so they never hold up payouts; a model that is
+        # really down fails on the list itself.
+        logger.warning("No legend for TBR thread %s: %s", thread.id, exc.key)
         return previous
     await service.save_legend(
         user_id,
