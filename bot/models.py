@@ -1114,13 +1114,15 @@ class TbrMonth(Base):
 
     # "YYYY-MM"
     month: Mapped[str] = mapped_column(String(7), primary_key=True)
-    # "open", "failed" (waiting for an admin retry) or "done"
+    # "open", "review" (counted, waiting for an admin to publish) or "done"
     state: Mapped[str] = mapped_column(
         String(8), nullable=False, default="open", server_default="open"
     )
     roster_message_id: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True
     )
+    # The admins' review post in the updates channel, which can span messages.
+    review_message_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # Decorates the month's titles in the masterpost; a default while unset.
     emoji: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Closes the titles when it differs from ``emoji``.

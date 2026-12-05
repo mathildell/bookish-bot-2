@@ -35,14 +35,34 @@ tbr:
       Here are the base `%{participation}` XP for joining, plus the max `%{xp}` XP depending on your progress!
     completion: "> **%{percent}%** completed (%{read}/%{books} read, plus %{dnf} DNF)"
     frozen: "> %{frozen}~~**`%{xp}` XP**~~ (Level `%{l}`, `%{n}`/`%{needed}` XP)"
-  failure:
-    title: "TBR tally failed: %{month}"
-    description: "Some lists could not be read, so nobody has been paid yet. Fix the problem, then press Retry."
-    line: "%{user}: %{error}"
-    retry: "Retry"
-    retried: "Done: the results for %{month} are posted."
-    retry_failed: "%{month} could not be completed. Check the new alert and the bot's logs."
-    nothing: "There is no failed tally to retry."
+  review:
+    title: "TBR review: %{month}"
+    description: "Check these counts, then publish. Nothing has been paid or posted to members yet."
+    missing: "%{count} list(s) still need counts before this can be published."
+    published: "Published by %{user}."
+    uncounted: "**(needs a manual count)**"
+    xp: "-> `%{xp}` XP"
+    frozen: "-> XP frozen, ~~`%{xp}` XP~~"
+    adjust: "Adjust"
+    reread: "Re-read"
+    publish: "Publish"
+    pick: "Pick a participant"
+    closed: "This review is no longer open."
+    not_listed: "%{user} has no list that can be changed in this review."
+    reread_done: "%{user}'s list was read again."
+    reread_failed: "%{user}'s list could not be read, so its counts are unchanged: %{error}"
+    counts:
+      title: "Correct the counts"
+      read: "Books read"
+      dnf: "Books not finished (DNF)"
+      books: "Books on the list"
+      saved: "%{user}'s counts are updated."
+      invalid: "Use whole numbers, with read plus DNF no higher than the books on the list."
+    outcome:
+      done: "The results for %{month} are posted."
+      closed: "This review is no longer open."
+      uncounted: "Some lists still need counts. Use Adjust or Re-read first."
+      failed: "%{month} could not be published. Check the masterpost and the bot's logs, then press Publish again."
   reader:
     prompt: |-
       You extract a reader's monthly book list. The user message is that list, written in Discord markdown with the reader's own layout and emojis.
@@ -160,6 +180,6 @@ tbr:
       reminder: "Reminder before month end"
       welcome: "New thread welcome"
       long_list: "Long list warning"
-    empty: "No list could be read, so nothing would be posted."
+    empty: "No list could be read, so there are no results to preview."
     failed: "%{user}: not read (%{error})"
     legend: "%{user}: saved legend: %{legend}"

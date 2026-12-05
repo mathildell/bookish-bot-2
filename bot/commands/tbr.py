@@ -1,4 +1,4 @@
-"""``/tbr``: admin commands for the monthly TBR, and the tally retry button."""
+"""``/tbr``: admin commands for the monthly TBR, and the month-end review."""
 
 from __future__ import annotations
 
@@ -19,9 +19,10 @@ from ..services.tbr import (
     MIN_MAX_XP,
     PARTICIPATION_XP,
     STATE_DONE,
+    Tally,
     TbrService,
     parse_month,
-    standing_of,
+    tally_of,
     tally_time,
 )
 from ..services.tbr_events import (
@@ -32,11 +33,16 @@ from ..services.tbr_events import (
     month_label,
     fetch_thread,
     preview,
+    publish,
+    reread,
     reminder_messages,
     reminder_readings,
     roster_embeds,
     remove_tracking,
-    retry_failed,
+    review_embeds,
+    review_month,
+    review_rows,
+    set_counts,
     set_tracking,
     update_roster,
     welcome_text,
@@ -45,9 +51,10 @@ from ..services.tbr_reader import legend_text
 from ..services.theme_submissions import split_lines
 from ..texts import t
 from .bot_say import parse_message_link
-from .checks import can_use_emoji, is_admin, require_admin
+from .checks import can_use_emoji, require_admin
 from .listing import send_paginated
 from .settings import CLEAR
+from .views import ExpiringView
 
 tbr_group = app_commands.Group(name="tbr", description=t("tbr.group_description"))
 channel_group = app_commands.Group(
@@ -125,33 +132,161 @@ async def _linked_message(
         return None
 
 
-class TbrRetryView(discord.ui.View):
-    """The Retry button on a failed tally alert."""
+PICKER_TIMEOUT_SECONDS = 600
+MAX_BOOKS = 999
+
+
+def parse_counts(read: str, dnf: str, books: str) -> Tally | None:
+    """An admin's counts, or ``None`` if they cannot describe a list."""
+    values = [value.strip() for value in (read, dnf, books)]
+    if not all(value.isascii() and value.isdigit() for value in values):
+        return None
+    read_count, dnf_count, book_count = (int(value) for value in values)
+    if read_count + dnf_count > book_count or book_count > MAX_BOOKS:
+        return None
+    return Tally(books=book_count, read=read_count, dnf=dnf_count)
+
+
+class TbrCountsModal(discord.ui.Modal):
+    def __init__(self, month: str, user_id: int, current: Tally | None) -> None:
+        super().__init__(title=t("tbr.review.counts.title"))
+        self.month = month
+        self.user_id = user_id
+        self.inputs = []
+        for name in ("read", "dnf", "books"):
+            field = discord.ui.TextInput(
+                default=None if current is None else str(getattr(current, name)),
+                max_length=3,
+            )
+            self.inputs.append(field)
+            self.add_item(
+                discord.ui.Label(text=t(f"tbr.review.counts.{name}"), component=field)
+            )
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not await require_admin(interaction):
+            return
+        tally = parse_counts(*(field.value for field in self.inputs))
+        if tally is None:
+            await _reply(interaction, "tbr.review.counts.invalid")
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        saved = await set_counts(
+            interaction.guild,
+            _service(interaction),
+            self.month,
+            self.user_id,
+            tally,
+        )
+        key = "tbr.review.counts.saved" if saved else "tbr.review.not_listed"
+        await _reply(interaction, key, user=f"<@{self.user_id}>")
+
+
+class TbrMemberPicker(ExpiringView):
+    """Asks which member's list to correct or read again."""
+
+    def __init__(self, month: str, action: str) -> None:
+        super().__init__(timeout=PICKER_TIMEOUT_SECONDS)
+        self.month = month
+        self.action = action
+        select = discord.ui.UserSelect(placeholder=t("tbr.review.pick"))
+        select.callback = self._picked
+        self.select = select
+        self.add_item(select)
+
+    async def _picked(self, interaction: discord.Interaction) -> None:
+        if not await require_admin(interaction):
+            return
+        member = self.select.values[0]
+        entry = await _service(interaction).entry(self.month, member.id)
+        if entry is None or entry.paid:
+            await _reply(interaction, "tbr.review.not_listed", user=member.mention)
+            return
+        if self.action == "adjust":
+            current = None if entry.books is None else tally_of(entry)
+            await interaction.response.send_modal(
+                TbrCountsModal(self.month, member.id, current)
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        bot = bot_of(interaction)
+        reading = await reread(
+            interaction.guild, bot.tbr, bot.tbr_reader, self.month, member.id
+        )
+        if reading is None:
+            await _reply(interaction, "tbr.review.not_listed", user=member.mention)
+        elif reading.error is not None:
+            await _reply(
+                interaction,
+                "tbr.review.reread_failed",
+                user=member.mention,
+                error=reading.error,
+            )
+        else:
+            await _reply(interaction, "tbr.review.reread_done", user=member.mention)
+
+
+class TbrReviewView(discord.ui.View):
+    """The buttons under the month-end review."""
 
     def __init__(self) -> None:
         super().__init__(timeout=None)
 
+    async def _month(self, interaction: discord.Interaction) -> str | None:
+        if not await require_admin(interaction):
+            return None
+        month = await review_month(_service(interaction), interaction.message.id)
+        if month is None:
+            await _reply(interaction, "tbr.review.closed")
+        return month
+
+    async def _pick(self, interaction: discord.Interaction, action: str) -> None:
+        month = await self._month(interaction)
+        if month is None:
+            return
+        picker = TbrMemberPicker(month, action)
+        await interaction.response.send_message(view=picker, ephemeral=True)
+        picker.message = await interaction.original_response()
+
     @discord.ui.button(
-        label=t("tbr.failure.retry"),
-        style=discord.ButtonStyle.primary,
-        custom_id="tbr:retry",
+        label=t("tbr.review.adjust"),
+        style=discord.ButtonStyle.secondary,
+        custom_id="tbr:review:adjust",
     )
-    async def retry(
+    async def adjust(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
-        if not is_admin(interaction):
-            await _reply(interaction, "components.permissions.no_permission")
+        await self._pick(interaction, "adjust")
+
+    @discord.ui.button(
+        label=t("tbr.review.reread"),
+        style=discord.ButtonStyle.secondary,
+        custom_id="tbr:review:reread",
+    )
+    async def read_again(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        await self._pick(interaction, "reread")
+
+    @discord.ui.button(
+        label=t("tbr.review.publish"),
+        style=discord.ButtonStyle.success,
+        custom_id="tbr:review:publish",
+    )
+    async def publish_results(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
+        month = await self._month(interaction)
+        if month is None:
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         bot = bot_of(interaction)
-        outcomes = await retry_failed(
-            bot, interaction.guild, bot.tbr, bot.tbr_reader, TbrRetryView
+        outcome = await publish(
+            bot, interaction.guild, bot.tbr, month, interaction.user.mention
         )
-        if not outcomes:
-            await _reply(interaction, "tbr.failure.nothing")
-        for month, done in outcomes:
-            key = "tbr.failure.retried" if done else "tbr.failure.retry_failed"
-            await _reply(interaction, key, month=month_label(month))
+        await _reply(
+            interaction, f"tbr.review.outcome.{outcome}", month=month_label(month)
+        )
 
 
 class TbrDismissView(discord.ui.View):
@@ -578,13 +713,15 @@ async def _preview_results(interaction: discord.Interaction, month: str) -> None
     if not readings:
         await _reply(interaction, "tbr.planning.list.empty", month=month_label(month))
         return
-    standings = [
-        standing_of(r.entry)
-        if r.entry.paid
-        else await bot.tbr.projected_standing(r.entry.user_id, r.tally)
-        for r in readings
-        if r.tally is not None
-    ]
+    rows = await review_rows(bot.tbr, readings)
+    # First the admins' review as the tally would post it, then the results.
+    embeds = review_embeds(bot, interaction.guild_id, month, rows)
+    for index, embed in enumerate(embeds):
+        extra = {}
+        if index == len(embeds) - 1:
+            extra["view"] = _inert(TbrReviewView())
+        await interaction.followup.send(embed=embed, ephemeral=True, **extra)
+    standings = [standing for _, standing in rows if standing is not None]
     row = await bot.tbr.month(month)
     # Each embed is sent on its own, exactly as the tally posts them.
     if standings:

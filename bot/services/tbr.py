@@ -39,7 +39,7 @@ MAX_MAX_XP = 100000
 DNF_POINTS = 0.5
 
 STATE_OPEN = "open"
-STATE_FAILED = "failed"
+STATE_REVIEW = "review"
 STATE_DONE = "done"
 
 STATUS_READ = "read"
@@ -262,6 +262,8 @@ class TbrService:
         self.client = client
         # Builds the button on the long-list warning; set at startup.
         self.warning_view: Callable[[], discord.ui.View] | None = None
+        # Builds the buttons on the month-end review; set at startup.
+        self.review_view: Callable[[], discord.ui.View] | None = None
         self.forum_channel_id: int | None = None
         self.masterpost_thread_id: int | None = None
         self.join_days = DEFAULT_JOIN_DAYS

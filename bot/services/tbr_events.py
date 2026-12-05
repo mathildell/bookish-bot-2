@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -23,8 +22,8 @@ from .tbr import (
     PARTICIPATION_XP,
     REMINDER_LEAD,
     STATE_DONE,
-    STATE_FAILED,
     STATE_OPEN,
+    STATE_REVIEW,
     Standing,
     Tally,
     TbrService,
@@ -35,6 +34,7 @@ from .tbr import (
     months_in_play,
     tally_books,
     standing_of,
+    tally_of,
     tally_time,
 )
 from .tbr_reader import TbrReader, TbrReadError
@@ -48,8 +48,8 @@ ROSTER_EMBED_LIMIT = 2750
 RESULT_EMBED_LIMIT = 3500
 ROSTER_MAX_EMBEDS = 2
 ARCHIVED_SCAN_LIMIT = 100
-
-RetryViewFactory = Callable[[], discord.ui.View]
+# Members per review message, which keeps each well inside an embed.
+REVIEW_PAGE = 15
 
 
 @dataclass(frozen=True)
@@ -271,6 +271,11 @@ async def _lapse(
     await refresh_roster(guild, service, entry.month)
 
 
+async def _in_review(service: TbrService, month: str) -> bool:
+    row = await service.month(month)
+    return row is not None and row.state == STATE_REVIEW
+
+
 async def check_tracked_lists(guild: discord.Guild, service: TbrService) -> None:
     """Catch up on lists of unfinished months: lost headings and missing pins."""
     async with service.lock:
@@ -281,7 +286,9 @@ async def check_tracked_lists(guild: discord.Guild, service: TbrService) -> None
                     if thread is None:
                         continue
                     message = await thread.fetch_message(entry.message_id)
-                    if _lost_heading(entry, message.content):
+                    if row.state == STATE_OPEN and _lost_heading(
+                        entry, message.content
+                    ):
                         await _lapse(guild, service, thread, entry)
                         continue
                     if entry.heading_tracked is None and has_heading(
@@ -394,6 +401,7 @@ async def set_tracking(
         if previous is not None and previous.message_id != message.id:
             await _unmark(guild, service, previous)
         await _track(guild, service, month, user_id, message)
+        await _redraw_review(guild, service, month)
 
 
 async def remove_tracking(
@@ -403,6 +411,7 @@ async def remove_tracking(
         await _unmark(guild, service, entry)
         await service.delete_entry(entry.id)
         await refresh_roster(guild, service, entry.month)
+        await _redraw_review(guild, service, entry.month)
 
 
 async def drop_entries(
@@ -418,6 +427,7 @@ async def drop_entries(
                 months.add(entry.month)
         for month in sorted(months):
             await refresh_roster(guild, service, month)
+            await _redraw_review(guild, service, month)
 
 
 async def _replacement(
@@ -440,7 +450,7 @@ async def handle_deleted_message(
 ) -> None:
     async with service.lock:
         for entry in await service.entries_for_message(message_id):
-            if entry.paid:
+            if entry.paid or await _in_review(service, entry.month):
                 continue
             thread = await fetch_thread(guild, entry.thread_id)
             if thread is None:
@@ -462,7 +472,10 @@ async def handle_edited_message(
                 thread = await fetch_thread(guild, entry.thread_id)
                 if thread is None:
                     continue
-                if _lost_heading(entry, content):
+                # Under review the month is over, so a new heading changes nothing.
+                if _lost_heading(entry, content) and not await _in_review(
+                    service, entry.month
+                ):
                     await _lapse(guild, service, thread, entry)
                     continue
             except discord.HTTPException:
@@ -894,86 +907,261 @@ def leaderboard_embeds(
     )
 
 
-async def _alert_failure(
+async def review_rows(
+    service: TbrService, readings: list[Reading]
+) -> list[tuple[Reading, Standing | None]]:
+    """Each list with what it earns, or ``None`` while it has no counts."""
+    rows = []
+    for reading in readings:
+        standing = None
+        if reading.entry.paid:
+            standing = standing_of(reading.entry)
+        elif reading.tally is not None:
+            standing = await service.projected_standing(
+                reading.entry.user_id, reading.tally
+            )
+        rows.append((reading, standing))
+    return rows
+
+
+def _review_line(guild_id: int, entry: TbrEntry, standing: Standing | None) -> str:
+    line = _roster_line(guild_id, entry)
+    if standing is None:
+        return f"{line} {t('tbr.review.uncounted')}"
+    key = "tbr.review.frozen" if standing.frozen else "tbr.review.xp"
+    progress = _progress(Reading(entry, tally=standing.tally))
+    return f"{line} {progress} {t(key, xp=standing.xp)}"
+
+
+def review_embeds(
     client: discord.Client,
-    guild: discord.Guild,
+    guild_id: int,
     month: str,
-    failures: list[Reading],
-    retry_view: RetryViewFactory,
-) -> None:
-    channel = await resolve_updates_channel(client, guild)
-    if channel is None:
-        logger.error("TBR tally failed and there is no updates channel")
-        return
+    rows: list[tuple[Reading, Standing | None]],
+    *,
+    publisher: str | None = None,
+) -> list[discord.Embed]:
+    """The month-end review, one embed per message."""
+    if publisher is not None:
+        intro = t("tbr.review.published", user=publisher)
+    else:
+        intro = t("tbr.review.description")
+        missing = sum(standing is None for _, standing in rows)
+        if missing:
+            intro += "\n" + t("tbr.review.missing", count=missing)
     lines = [
-        t(
-            "tbr.failure.line",
-            user=f"<@{reading.entry.user_id}>",
-            error=reading.error,
-        )
-        for reading in failures
+        _review_line(guild_id, reading.entry, standing) for reading, standing in rows
+    ] or [t("tbr.roster.empty")]
+    pages = [
+        "\n".join(lines[start : start + REVIEW_PAGE])
+        for start in range(0, len(lines), REVIEW_PAGE)
     ]
-    embed = new_embed(
-        client,
-        title=t("tbr.failure.title", month=month_label(month)),
-        description=t("tbr.failure.description")
-        + "\n\n"
-        + split_lines(lines, 3500)[0],
+    pages[0] = f"{intro}\n\n{pages[0]}"
+    title = t("tbr.review.title", month=month_label(month))
+    embeds = [
+        new_embed(client, title=title if index == 0 else None, description=page)
+        for index, page in enumerate(pages)
+    ]
+    for embed in embeds:
+        set_transparent_image(embed, client)
+    return embeds
+
+
+async def _stored_rows(
+    service: TbrService, month: str
+) -> list[tuple[Reading, Standing | None]]:
+    return await review_rows(
+        service,
+        [
+            Reading(entry, tally=None if entry.books is None else tally_of(entry))
+            for entry in await service.entries(month)
+        ],
     )
-    try:
-        await channel.send(embed=embed, view=retry_view())
-    except discord.HTTPException:
-        logger.warning("Could not report the TBR failure", exc_info=True)
 
 
-async def run_tally(
-    client: discord.Client,
+async def post_review(
     guild: discord.Guild,
     service: TbrService,
-    reader: TbrReader,
     month: str,
-    retry_view: RetryViewFactory,
+    *,
+    publisher: str | None = None,
 ) -> bool:
-    """Read, pay and publish a month. Safe to repeat after any interruption.
+    """Create or update the month's review in the admins' updates channel.
 
-    Nobody is paid until every list has been read.
+    The buttons sit on the last message and go away once it is published.
+    """
+    channel = await resolve_updates_channel(service.client, guild)
+    if channel is None:
+        logger.error("The TBR review is ready but there is no updates channel")
+        return False
+    row = await service.month(month)
+    previous = list(row.review_message_ids or [])
+    embeds = review_embeds(
+        service.client,
+        guild.id,
+        month,
+        await _stored_rows(service, month),
+        publisher=publisher,
+    )
+    posted: list[int] = []
+    try:
+        for index, embed in enumerate(embeds):
+            last = index == len(embeds) - 1
+            view = service.review_view() if last and publisher is None else None
+            if index < len(previous):
+                try:
+                    await channel.get_partial_message(previous[index]).edit(
+                        embed=embed, view=view
+                    )
+                    posted.append(previous[index])
+                    continue
+                except discord.NotFound:
+                    pass
+            extra = {} if view is None else {"view": view}
+            message = await channel.send(embed=embed, **extra)
+            posted.append(message.id)
+        for message_id in previous[len(embeds) :]:
+            try:
+                await channel.get_partial_message(message_id).delete()
+            except discord.NotFound:
+                pass
+    except discord.HTTPException:
+        logger.warning("Could not post the TBR review", exc_info=True)
+        # Remember what did go out, so the next attempt edits it.
+        posted.extend(previous[len(posted) :])
+        await service.update_month(month, review_message_ids=posted or None)
+        return False
+    await service.update_month(month, review_message_ids=posted)
+    return True
+
+
+async def _redraw_review(
+    guild: discord.Guild, service: TbrService, month: str
+) -> None:
+    if await _in_review(service, month):
+        await post_review(guild, service, month)
+
+
+async def review_month(service: TbrService, message_id: int) -> str | None:
+    """The month under review that a message belongs to."""
+    for row in await service.unfinished_months():
+        if row.state == STATE_REVIEW and message_id in (row.review_message_ids or []):
+            return row.month
+    return None
+
+
+async def open_review(
+    guild: discord.Guild, service: TbrService, reader: TbrReader, month: str
+) -> None:
+    """Count every list and hand the month to the admins. Nothing is paid.
+
+    Safe to repeat after an interruption: counted lists are not read again.
     """
     async with service.lock:
         row = await service.month(month)
-        if row is None or row.state == STATE_DONE:
-            return True
-        masterpost = await _open_masterpost(guild, service)
-        if masterpost is None:
-            logger.warning("TBR tally is due but the masterpost is not reachable")
-            return False
-
+        if row is None or row.state != STATE_OPEN:
+            return
         entries = await service.entries(month)
         lookups = await resolve_member_lookups(
             guild, [entry.user_id for entry in entries]
         )
-        failures = []
         for entry, lookup in zip(entries, lookups):
             if lookup.absent and not entry.paid:
                 await _unmark(guild, service, entry)
                 await service.delete_entry(entry.id)
             elif entry.books is None:
-                reading = await _read_entry(
-                    guild, service, reader, entry, persist=True
-                )
-                if reading is not None and reading.error is not None:
-                    failures.append(reading)
-        if failures:
-            # Reading may have dropped or moved entries.
-            await refresh_roster(guild, service, month)
-            await service.update_month(month, state=STATE_FAILED)
-            await _alert_failure(client, guild, month, failures, retry_view)
-            return False
+                # A list that cannot be read is left for the admins to count.
+                await _read_entry(guild, service, reader, entry, persist=True)
+        await service.update_month(month, state=STATE_REVIEW)
+        await refresh_roster(guild, service, month)
+        await post_review(guild, service, month)
 
-        members = {
-            entry.user_id: lookup.member for entry, lookup in zip(entries, lookups)
-        }
+
+async def _reviewed_entry(
+    service: TbrService, month: str, user_id: int
+) -> TbrEntry | None:
+    """The member's list, if it can still be corrected."""
+    if not await _in_review(service, month):
+        return None
+    entry = await service.entry(month, user_id)
+    return None if entry is None or entry.paid else entry
+
+
+async def set_counts(
+    guild: discord.Guild,
+    service: TbrService,
+    month: str,
+    user_id: int,
+    tally: Tally,
+) -> bool:
+    """Replace a list's counts with an admin's."""
+    async with service.lock:
+        entry = await _reviewed_entry(service, month, user_id)
+        if entry is None:
+            return False
+        await service.record_tally(entry.id, tally)
+        await post_review(guild, service, month)
+        return True
+
+
+async def reread(
+    guild: discord.Guild,
+    service: TbrService,
+    reader: TbrReader,
+    month: str,
+    user_id: int,
+) -> Reading | None:
+    """Read one list again; its counts stay as they were if that fails.
+
+    ``None`` when there is no list left to read.
+    """
+    async with service.lock:
+        entry = await _reviewed_entry(service, month, user_id)
+        if entry is None:
+            return None
+        reading = await _read_entry(guild, service, reader, entry, persist=True)
+        await post_review(guild, service, month)
+        return reading
+
+
+async def publish(
+    client: discord.Client,
+    guild: discord.Guild,
+    service: TbrService,
+    month: str,
+    publisher: str,
+) -> str:
+    """Pay and post a reviewed month. Safe to repeat after any interruption.
+
+    Returns ``done``, ``closed`` (not under review), ``uncounted`` (some list
+    still has no counts) or ``failed`` (the masterpost could not be posted to).
+    """
+    async with service.lock:
+        row = await service.month(month)
+        if row is None or row.state != STATE_REVIEW:
+            return "closed"
+        masterpost = await _open_masterpost(guild, service)
+        if masterpost is None:
+            return "failed"
+
+        entries = await service.entries(month)
+        lookups = await resolve_member_lookups(
+            guild, [entry.user_id for entry in entries]
+        )
+        members = {}
+        for entry, lookup in zip(entries, lookups):
+            if lookup.absent and not entry.paid:
+                await _unmark(guild, service, entry)
+                await service.delete_entry(entry.id)
+            else:
+                members[entry.user_id] = lookup.member
+        entries = await service.entries(month)
+        if any(entry.books is None and not entry.paid for entry in entries):
+            await post_review(guild, service, month)
+            return "uncounted"
+
         level_ups = []
-        for entry in await service.entries(month):
+        for entry in entries:
             change = await service.pay(entry.id)
             member = members.get(entry.user_id)
             if member is None or change is None:
@@ -998,57 +1186,41 @@ async def run_tally(
                     await masterpost.send(embed=embed)
             except discord.HTTPException:
                 logger.warning("Could not post the TBR leaderboard", exc_info=True)
-                return False
+                return "failed"
         await _unpin_roster(masterpost, service, month)
         for entry in await service.entries(month):
             await _unpin_list(guild, entry)
+        await post_review(guild, service, month, publisher=publisher)
         await service.update_month(month, state=STATE_DONE)
         for member, level in level_ups:
             await announce_level_up(masterpost, member, level)
         # Lists held back until this month was closed can go up now.
         for later in await service.unfinished_months():
             await refresh_roster(guild, service, later.month)
-        return True
-
-
-async def retry_failed(
-    client: discord.Client,
-    guild: discord.Guild,
-    service: TbrService,
-    reader: TbrReader,
-    retry_view: RetryViewFactory,
-) -> list[tuple[str, bool]]:
-    """Run every month that is waiting for a retry."""
-    outcomes = []
-    for row in await service.unfinished_months():
-        if row.state != STATE_FAILED:
-            continue
-        await service.update_month(row.month, state=STATE_OPEN)
-        done = await run_tally(client, guild, service, reader, row.month, retry_view)
-        outcomes.append((row.month, done))
-    return outcomes
+        return "done"
 
 
 async def run_due(
-    client: discord.Client,
     guild: discord.Guild,
     service: TbrService,
     reader: TbrReader,
-    retry_view: RetryViewFactory,
     *,
     now: datetime | None = None,
 ) -> None:
-    """Send reminders and run tallies that have come due."""
+    """Send reminders and open reviews that have come due."""
     now = now or utcnow()
     # Repairs participant lists that an earlier update failed to reach.
     for row in await service.unfinished_months():
         await update_roster(guild, service, row.month)
     for row in await service.unfinished_months():
-        if row.state != STATE_OPEN:
+        if row.state == STATE_REVIEW:
+            if not row.review_message_ids:
+                async with service.lock:
+                    await _redraw_review(guild, service, row.month)
             continue
         due = tally_time(row.month)
         if now >= due:
-            await run_tally(client, guild, service, reader, row.month, retry_view)
+            await open_review(guild, service, reader, row.month)
         elif now >= due - REMINDER_LEAD and not row.reminder_sent:
             await send_reminder(guild, service, reader, row.month)
 

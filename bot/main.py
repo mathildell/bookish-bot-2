@@ -75,7 +75,7 @@ from .commands.tickets import (
 )
 from .commands.tbr import (
     TbrDismissView,
-    TbrRetryView,
+    TbrReviewView,
     tbr_group,
 )
 from .commands.biweekly_theme import (
@@ -375,6 +375,7 @@ async def run() -> None:
     tbr = TbrService(int(config.guild_id), bot)
     tbr_reader = TbrReader(chat_service, bot_settings)
     tbr.warning_view = TbrDismissView
+    tbr.review_view = TbrReviewView
     bot.tbr = tbr
     bot.tbr_reader = tbr_reader
     # Persistent button on the intro sticky message (works after restarts).
@@ -398,7 +399,7 @@ async def run() -> None:
     bot.add_view(StreakLeaderboardFallbackView())
     bot.add_view(ReleaseListFallbackView())
     bot.add_view(ThemeSuggestView())
-    bot.add_view(TbrRetryView())
+    bot.add_view(TbrReviewView())
     bot.add_view(TbrDismissView())
     bot.add_view(ThemeSuggestionReviewView())
     bot.add_view(RandomizeRerollFallbackView())
@@ -1097,7 +1098,7 @@ async def run() -> None:
     async def tbr_due_now() -> None:
         guild = bot.get_guild(int(config.guild_id))
         if guild is not None:
-            await tbr_events.run_due(bot, guild, tbr, tbr_reader, TbrRetryView)
+            await tbr_events.run_due(guild, tbr, tbr_reader)
 
     @tasks.loop(time=HOURLY_TIMES)
     async def tbr_hourly() -> None:

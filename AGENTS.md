@@ -124,9 +124,8 @@ Implemented features:
   the month has started and earlier months are tallied, unpinned but kept once
   results are posted) in the masterpost thread, pings participants 2 days before the
   tally (embed with each list's current read/DNF counts), and at the daily reset on the 1st has the utility model extract each
-  list, hinted by the legend saved from the member's first thread post (re-read only after relevant edits; plain emoji legends are read and applied by code) (read = 1, DNF = 0.5; XP = 1000 for taking part plus configurable maximum (default 500) x share, none for XP-frozen members), pays XP once per entry and posts
-  the leaderboard. Any unreadable list holds all payouts and alerts the updates
-  channel with a Retry button. `/tbr` is admin-only (channel, masterpost,
+  list, hinted by the legend saved from the member's first thread post (re-read only after relevant edits; plain emoji legends are read and applied by code) (read = 1, DNF = 0.5; XP = 1000 for taking part plus configurable maximum (default 500) x share, none for XP-frozen members), then posts a review in the updates channel where admins adjust counts or re-read lists (unreadable ones need one of the two) and press Publish, which
+  pays XP once per entry and posts the leaderboard (`/tbr dryrun` previews the review too). `/tbr` is admin-only (channel, masterpost,
   welcome, emoji, xp, window, limit, view, planning set/remove/list, dryrun). The bot is single-server,
   so the TBR tables have no guild column.
 - **Ping** — `/ping` replies with a friendly note and the bot's latency.
@@ -223,7 +222,7 @@ bot/
     birthdays.py           /birthday group + set/remove/list/channel/role, message and
                            image pools, shared content list, force
     tickets.py             /tickets group + panel/close/reopen buttons
-    tbr.py                 /tbr group + tally retry button
+    tbr.py                 /tbr group + month-end review buttons
     bot.py                 /bot root group (say/edit/react)
     bot_say.py             /bot say (post a message as the bot)
     bot_edit.py            /bot edit (replace a message the bot sent)

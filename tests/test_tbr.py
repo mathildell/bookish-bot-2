@@ -344,6 +344,12 @@ class ReminderTests(unittest.TestCase):
 
 
 class _FakeService(tbr_service.TbrService):
+    async def entry(self, month, user_id):
+        return next((e for e in self.rows.values() if e.user_id == user_id), None)
+
+    async def projected_standing(self, user_id, tally):
+        return tbr_service.Standing(user_id, tally, 1000, 0, False)
+
     def __init__(self, entries) -> None:
         super().__init__(guild_id=1)
         self.row = SimpleNamespace(
@@ -352,6 +358,7 @@ class _FakeService(tbr_service.TbrService):
             roster_message_id=99,
             emoji=None,
             emoji2=None,
+            review_message_ids=None,
         )
         self.rows = {entry.id: entry for entry in entries}
         self.payments: list[int] = []
@@ -408,7 +415,7 @@ def _entry(number: int):
 
 
 class TallyTests(unittest.TestCase):
-    def _run(self, service, readings, absent=()):
+    def _patched(self, service, readings, absent, action):
         roster = SimpleNamespace(delete=AsyncMock(), unpin=AsyncMock())
         masterpost = SimpleNamespace(
             send=AsyncMock(), get_partial_message=lambda _: roster
@@ -424,7 +431,7 @@ class TallyTests(unittest.TestCase):
         async def lookups(guild, ids):
             return [MemberLookup(None, absent=i in absent) for i in ids]
 
-        alert = AsyncMock()
+        self.review = AsyncMock()
         self.redraw = AsyncMock()
         self.unpin, self.unmark = AsyncMock(), AsyncMock()
         with patch.object(tbr_events, "_unpin_list", self.unpin), patch.object(
@@ -435,40 +442,63 @@ class TallyTests(unittest.TestCase):
             tbr_events, "refresh_roster", self.redraw
         ), patch.object(
             tbr_events, "resolve_member_lookups", lookups
-        ), patch.object(tbr_events, "_alert_failure", alert), patch.object(
+        ), patch.object(tbr_events, "post_review", self.review), patch.object(
             tbr_events, "leaderboard_embeds", lambda *args, **kwargs: ["board"]
         ):
-            done = asyncio.run(
-                tbr_events.run_tally(None, None, service, None, "2026-12", None)
-            )
-        return done, masterpost, alert
+            return asyncio.run(action()), masterpost
 
-    def test_nobody_is_paid_until_every_list_is_read(self) -> None:
+    def _open(self, service, readings, absent=()):
+        return self._patched(
+            service,
+            readings,
+            absent,
+            lambda: tbr_events.open_review(None, service, None, "2026-12"),
+        )[1]
+
+    def _publish(self, service, absent=()):
+        return self._patched(
+            service,
+            {},
+            absent,
+            lambda: tbr_events.publish(None, None, service, "2026-12", "@admin"),
+        )
+
+    def test_the_tally_waits_for_an_admin(self) -> None:
         entries = [_entry(1), _entry(2)]
         service = _FakeService(entries)
         full = tbr_service.tally_books(books("read"))
-        done, masterpost, alert = self._run(
+        masterpost = self._open(
             service,
             {
                 1: tbr_events.Reading(entries[0], tally=full),
                 2: tbr_events.Reading(entries[1], error="down"),
             },
         )
-        self.assertFalse(done)
+        self.assertEqual(service.row.state, "review")
         self.assertEqual(service.payments, [])
-        self.assertEqual(service.row.state, "failed")
         masterpost.send.assert_not_called()
-        alert.assert_awaited_once()
-        self.redraw.assert_awaited_once()
+        self.review.assert_awaited_once()
+        outcome, masterpost = self._publish(service)
+        self.assertEqual((outcome, service.payments), ("uncounted", []))
+        masterpost.send.assert_not_called()
 
-    def test_pays_posts_and_closes_once(self) -> None:
+    def test_a_manual_count_unblocks_publishing_once(self) -> None:
         entries = [_entry(1), _entry(2)]
         service = _FakeService(entries)
         service.later = ["2027-01"]
-        full = tbr_service.tally_books(books("read"))
-        readings = {i: tbr_events.Reading(entries[i - 1], tally=full) for i in (1, 2)}
-        done, masterpost, _ = self._run(service, readings, absent={2})
-        self.assertTrue(done)
+        service.row.state = "review"
+        with patch.object(tbr_events, "post_review", AsyncMock()):
+            for entry in entries:
+                tally = tbr_service.Tally(books=2, read=1, dnf=0)
+                self.assertTrue(
+                    asyncio.run(
+                        tbr_events.set_counts(
+                            None, service, "2026-12", entry.user_id, tally
+                        )
+                    )
+                )
+        outcome, masterpost = self._publish(service, absent={2})
+        self.assertEqual(outcome, "done")
         self.assertEqual(service.payments, [1])
         self.assertEqual(service.row.state, "done")
         masterpost.send.assert_awaited_once()
@@ -477,9 +507,101 @@ class TallyTests(unittest.TestCase):
         self.unmark.assert_awaited_once()
         self.unpin.assert_awaited_once_with(None, entries[0])
         self.redraw.assert_awaited_once_with(None, service, "2027-01")
-        done, masterpost, _ = self._run(service, readings)
-        self.assertEqual(service.payments, [1])
+        self.review.assert_awaited_once_with(
+            None, service, "2026-12", publisher="@admin"
+        )
+        outcome, masterpost = self._publish(service)
+        self.assertEqual((outcome, service.payments), ("closed", [1]))
         masterpost.send.assert_not_called()
+
+    def test_counts_only_change_during_review(self) -> None:
+        service = _FakeService([_entry(1)])
+        tally = tbr_service.Tally(books=1, read=1, dnf=0)
+        self.assertFalse(
+            asyncio.run(tbr_events.set_counts(None, service, "2026-12", 1, tally))
+        )
+
+
+class ReviewPostTests(unittest.TestCase):
+    client = SimpleNamespace(default_embed_color=None, transparent_embed_image=None)
+
+    def _rows(self, count):
+        full = tbr_service.Tally(books=4, read=1, dnf=1)
+        rows = []
+        for number in range(count):
+            entry = SimpleNamespace(user_id=10**18 + number, thread_id=10**18,
+                                    message_id=10**18)
+            standing = tbr_service.Standing(entry.user_id, full, 1375, 0, False)
+            rows.append((tbr_events.Reading(entry, tally=full), standing))
+        return rows
+
+    def test_every_member_is_listed_within_discord_limits(self) -> None:
+        rows = self._rows(40)
+        rows[0] = (rows[0][0], None)
+        embeds = tbr_events.review_embeds(self.client, 10**18, "2026-12", rows)
+        self.assertEqual(len(embeds), 3)
+        self.assertTrue(all(len(e.description) <= 4096 for e in embeds))
+        self.assertEqual(sum(e.description.count("<@") for e in embeds), 40)
+        self.assertIn("1 list(s) still need counts", embeds[0].description)
+        self.assertIn("(1/4 read, plus 1 DNF) -> `1375` XP", embeds[0].description)
+
+    def test_buttons_sit_on_the_last_message_and_leave_when_published(self) -> None:
+        row = SimpleNamespace(review_message_ids=[7])
+        service = SimpleNamespace(
+            client=self.client,
+            month=AsyncMock(return_value=row),
+            update_month=AsyncMock(),
+            review_view=lambda: "buttons",
+        )
+        old = SimpleNamespace(edit=AsyncMock())
+        channel = SimpleNamespace(
+            get_partial_message=lambda _: old,
+            send=AsyncMock(return_value=SimpleNamespace(id=8)),
+        )
+        with patch.object(
+            tbr_events, "resolve_updates_channel", AsyncMock(return_value=channel)
+        ), patch.object(
+            tbr_events, "_stored_rows", AsyncMock(return_value=self._rows(20))
+        ):
+            guild = SimpleNamespace(id=1)
+            asyncio.run(tbr_events.post_review(guild, service, "2026-12"))
+            self.assertIsNone(old.edit.await_args.kwargs["view"])
+            self.assertEqual(channel.send.await_args.kwargs["view"], "buttons")
+            service.update_month.assert_awaited_with(
+                "2026-12", review_message_ids=[7, 8]
+            )
+            asyncio.run(
+                tbr_events.post_review(guild, service, "2026-12", publisher="@a")
+            )
+            self.assertNotIn("view", channel.send.await_args.kwargs)
+
+    def test_counts_must_fit_the_list(self) -> None:
+        self.assertEqual(
+            tbr_commands.parse_counts(" 2", "1", "4"),
+            tbr_service.Tally(books=4, read=2, dnf=1),
+        )
+        for values in (("3", "2", "4"), ("-1", "0", "4"), ("a", "0", "4")):
+            self.assertIsNone(tbr_commands.parse_counts(*values))
+
+    def test_the_correction_forms_build(self) -> None:
+        async def build():
+            current = tbr_service.Tally(books=4, read=2, dnf=1)
+            modal = tbr_commands.TbrCountsModal("2026-12", 1, current)
+            picker = tbr_commands.TbrMemberPicker("2026-12", "adjust")
+            return modal.to_dict(), picker.to_components()
+
+        modal, picker = asyncio.run(build())
+        self.assertEqual(
+            [row["label"] for row in modal["components"]],
+            ["Books read", "Books not finished (DNF)", "Books on the list"],
+        )
+        self.assertEqual(len(picker), 1)
+
+    def test_the_buttons_survive_restarts(self) -> None:
+        async def build():
+            return tbr_commands.TbrReviewView()
+
+        self.assertTrue(asyncio.run(build()).is_persistent())
 
 
 class WelcomeTests(unittest.TestCase):
@@ -809,10 +931,12 @@ class LegendTests(unittest.TestCase):
 
 class RosterUpkeepTests(unittest.TestCase):
     def test_the_hourly_run_redraws_unfinished_lists(self) -> None:
-        row = SimpleNamespace(month="2026-12", state="failed")
+        row = SimpleNamespace(
+            month="2026-12", state="review", review_message_ids=[1]
+        )
         service = SimpleNamespace(unfinished_months=AsyncMock(return_value=[row]))
         with patch.object(tbr_events, "update_roster", AsyncMock()) as redraw:
-            asyncio.run(tbr_events.run_due(None, None, service, None, None))
+            asyncio.run(tbr_events.run_due(None, service, None))
         redraw.assert_awaited_once_with(None, service, "2026-12")
 
 

@@ -711,16 +711,16 @@ The masterpost thread holds a pinned participant list per month, titled with the
 month's emoji (`/tbr emoji set kind: participants`, 📚 while unset). It is
 redrawn whenever participants or the emoji change, and hourly. Each
 participant's entry links to their tracked list message. A month's list is first
-posted once the month has started and every earlier month has been tallied (a
-failed tally holds it back until a retry succeeds); lists are tracked and marked
-in the meantime. When a month's results are posted its list stays in the thread
-but is unpinned. Two days before the end of the month the bot pings the
-participants there, with an embed showing each one's list and how many books it
-currently counts as read and DNF (nothing is stored or paid). At the daily reset
-on the 1st the chatbot's utility model reads every list: a finished book is
-worth 1 point, a DNF 0.5, anything else 0. A book with a star rating after it on
-its line counts as read unless it is a DNF. Each model request here may take up
-to five minutes, and the model's thinking mode is off. Custom emojis reach the
+posted once the month has started and every earlier month has been tallied (an
+unpublished review holds it back); lists are tracked and marked in the meantime.
+When a month's results are published its list stays in the thread but is
+unpinned. Two days before the end of the month the bot pings the participants
+there, with an embed showing each one's list and how many books it currently
+counts as read and DNF (nothing is stored or paid). At the daily reset on the
+1st the chatbot's utility model reads every list: a finished book is worth 1
+point, a DNF 0.5, anything else 0. A book with a star rating after it on its
+line counts as read unless it is a DNF. Each model request here may take up to
+five minutes, and the model's thinking mode is off. Custom emojis reach the
 model as `:name:`. Decorative emoji rows are left out, and a legend only counts
 if the post spells out at least two different statuses in words. The legend in
 the first post of a member's thread is read once, saved, and handed to the model
@@ -728,16 +728,20 @@ as an older hint (the current list comes first). It is read again at the next
 tally only if an edit changes the legend's lines (or edits a post that had
 none); a saved legend survives its post losing it, and is forgotten when the
 member leaves. Every participant earns 1000 XP for taking part, plus the maximum
-completion XP (`/tbr xp set`, default 500) times their share of points. A
+completion XP (`/tbr xp set`, default 500) times their share of points. Nothing
+is paid at that point: a review listing every list's counts and the XP it would
+earn is posted in the bot updates channel. Admins can correct a member's counts
+(Adjust) or have a list read again (Re-read); a list that could not be read
+(model down or chatbot off) needs one of the two. Publish then pays the XP. A
 leaderboard of everyone, laid out like the XP leaderboard with the level
 progress earned, is posted in the masterpost. Members whose XP is frozen receive
-nothing; their XP is shown struck out with an ice cube. If a list cannot be read
-(model down or chatbot off) nobody is paid yet; the updates channel gets an
-alert with a Retry button. Members who leave, or whose thread is deleted, are
-dropped from unfinished months. A legend written as emojis next to status words
-(for example `FINISHED` or `DNF`) is read by code, and a book line carrying one
-of its symbols gets that status whatever the model answered; a legend in the
-list itself takes priority. Legend lines the model mistakes for books are not
+nothing; their XP is shown struck out with an ice cube. Members who leave, or
+whose thread is deleted, are dropped from unfinished months. While a month is
+under review, deleting a list or changing its heading no longer stops its
+tracking. A legend written as emojis next to status words (for example
+`FINISHED` or `DNF`) is read by code, and a book line carrying one of its
+symbols gets that status whatever the model answered; a legend in the list
+itself takes priority. Legend lines the model mistakes for books are not
 counted.
 
 ```
@@ -758,10 +762,11 @@ counted.
 
 `planning set` tracks a specific message (for example after a mistyped heading),
 `dryrun` privately previews a message as it would be posted (`message`: the
-results (default, with any list that could not be read), participant list,
-reminder, welcome or long list warning), without paying, pinging or posting, and `limit` sets
-the list length above which the owner is warned it may be cut off (default
-3000 characters). `month` is a month name or `YYYY-MM`.
+results (default: the admin review as it would be posted, then the leaderboard
+and any list that could not be read), participant list, reminder, welcome or
+long list warning), without paying, pinging or posting, and `limit` sets the
+list length above which the owner is warned it may be cut off (default 3000
+characters). `month` is a month name or `YYYY-MM`.
 
 ## Settings
 
