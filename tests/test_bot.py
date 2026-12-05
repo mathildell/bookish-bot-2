@@ -2183,6 +2183,26 @@ class FetchReferenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await reference_service.fetch_reference(bot))
 
 
+class FirstPostTests(unittest.IsolatedAsyncioTestCase):
+    async def _wait(self, failures: int) -> tuple[bool, int]:
+        missing = discord.NotFound(
+            SimpleNamespace(status=404, reason="Not Found"), "unknown message"
+        )
+        thread = SimpleNamespace(
+            id=7, fetch_message=AsyncMock(side_effect=[missing] * failures + ["post"])
+        )
+        with patch.object(reference_service.asyncio, "sleep", AsyncMock()):
+            arrived = await reference_service.wait_for_first_post(thread)
+        return arrived, thread.fetch_message.await_count
+
+    async def test_waits_until_the_opening_message_exists(self) -> None:
+        self.assertEqual(await self._wait(2), (True, 3))
+
+    async def test_gives_up_when_it_never_arrives(self) -> None:
+        attempts = len(reference_service.FIRST_POST_DELAYS) + 1
+        self.assertEqual(await self._wait(attempts), (False, attempts))
+
+
 class PostReferenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_posts_and_pins(self) -> None:
         embed = discord.Embed(title="t")

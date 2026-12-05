@@ -173,6 +173,50 @@ class ModelRequestTests(unittest.TestCase):
         self.assertEqual(call.kwargs["timeout"], tbr_reader.READ_TIMEOUT_SECONDS)
 
 
+class PlainLegendTests(unittest.TestCase):
+    post = (
+        "### Legend\n\U0001F33B  \u2014  `TBR`\n\U0001F36F  \u2014  `CURRENTLY READING`\n"
+        "\U0001F41D  \u2014  `FINISHED`\n\U0001F49B  \u2014  `READ & FAVORITED`\n"
+        "\U0001F34B  \u2014  `DNF`\n### Yearly goals\n100+ books"
+    )
+    listing = (
+        "## December TBR\n\U0001F41D  **La Peur** by A\n\U0001F36F  *City of Dusk*\n"
+        "\U0001F33B  **Reborn** by B"
+    )
+
+    def _read(self, content, hints=()):
+        reply = json.dumps(
+            {"books": [{"title": t_, "status": "tbr"} for t_ in
+                       ("La Peur", "City of Dusk", "Reborn")]}
+        )
+        chat = SimpleNamespace(complete_json=AsyncMock(return_value=reply))
+        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
+        books_ = asyncio.run(reader.read(content, hints))
+        return [book.status for book in books_]
+
+    def test_a_plain_legend_is_read_without_the_model(self) -> None:
+        reader = tbr_reader.TbrReader(None, None)
+        legend = asyncio.run(reader.read_legend(self.post))
+        self.assertEqual(
+            [pair["status"] for pair in legend.pairs],
+            ["tbr", "reading", "read", "read", "dnf"],
+        )
+        self.assertTrue(tbr_service.legend_intact(legend.lines, self.post))
+
+    def test_the_legend_decides_whatever_the_model_says(self) -> None:
+        hints = tbr_reader.scan_legend(self.post).pairs
+        self.assertEqual(self._read(self.listing, hints), ["read", "reading", "tbr"])
+
+    def test_the_lists_own_legend_overrides_the_older_one(self) -> None:
+        old = [{"symbol": "\U0001F41D", "status": "dnf"}]
+        content = self.listing + "\n\U0001F41D = finished\n\U0001F33B = tbr"
+        self.assertEqual(self._read(content, old)[0], "read")
+
+    def test_books_and_notes_are_not_a_legend(self) -> None:
+        content = "\U0001F33B The Reading List\n\U0001F41D Finished 3 books\n- read\n- dnf"
+        self.assertEqual(tbr_reader.scan_legend(content).pairs, [])
+
+
 class RatingTests(unittest.TestCase):
     def _statuses(self, content: str, *replies, hints=()) -> list[str]:
         reply = json.dumps(

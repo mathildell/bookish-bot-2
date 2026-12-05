@@ -118,7 +118,7 @@ from .services.level_rewards import (
 )
 from .services.member_profiles import MemberProfileService
 from .services.members import resolve_members
-from .services.reference import post_reference
+from .services.reference import post_reference, wait_for_first_post
 from .services.release_sources import BookScrapeError, ReleaseScraper
 from .services.releases import ReleaseService
 from .services.reminders import ReminderService, is_stale
@@ -488,12 +488,16 @@ async def run() -> None:
     # Repost a fixed reference message and pin it in every new forum thread.
     @bot.event
     async def on_thread_create(thread: discord.Thread) -> None:
-        if tbr.is_member_thread(thread.id, thread.parent_id):
-            await tbr_events.welcome_thread(thread, tbr)
+        member_thread = tbr.is_member_thread(thread.id, thread.parent_id)
         forum_id = getattr(bot, "reference_forum_channel_id", 0)
-        if not forum_id or thread.parent_id != forum_id:
+        referenced = bool(forum_id) and thread.parent_id == forum_id
+        if not (member_thread or referenced):
             return
-        if await post_reference(bot, thread):
+        if not await wait_for_first_post(thread):
+            return
+        if member_thread:
+            await tbr_events.welcome_thread(thread, tbr)
+        if referenced and await post_reference(bot, thread):
             logger.info("Posted reference message in thread %s", thread.id)
 
     @bot.event

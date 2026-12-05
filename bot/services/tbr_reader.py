@@ -51,6 +51,22 @@ _STATUS_WORDS = {
 }
 
 
+# A symbol, then what it means, as in "<emoji> - `FINISHED`".
+_DEFINITION_RE = re.compile(
+    r"\s*(?P<symbol>:\w+:|[^\w\s`*~#<>:|=\-\u2013\u2014]+)\s*[=:\-\u2013\u2014]*\s*"
+    r"(?P<label>[^\d<>]+)"
+)
+# A label made of anything else is more likely a book title or a note.
+_LABEL_WORDS = frozenset(
+    "read reads reading finished finish done complete completed dnf dnfs dnfed"
+    " did didn't not abandoned gave up dropped current currently in progress"
+    " started tbr yet to unread and new favorite favorited favourite favourited"
+    " loved book books".split()
+)
+LABEL_MAX_WORDS = 5
+_VARIATION_SELECTOR = "\ufe0f"
+
+
 # Star emojis, as characters or as shortened custom emoji names.
 _STAR_RE = re.compile(
     "[\u2b50\u2605\U0001f31f]|:\\d*star(?:s?\\d*|_?full|_?half):", re.IGNORECASE
@@ -165,6 +181,38 @@ def parse_legend(reply: str, content: str) -> Legend:
     return Legend(pairs, lines)
 
 
+def _is_symbol(symbol: str) -> bool:
+    """Whether ``symbol`` is an emoji, which code can safely look for in lines."""
+    return bool(_EMOJI_NAME_RE.fullmatch(symbol)) or (
+        bool(symbol) and not symbol.isascii() and symbol != "\u2022"
+    )
+
+
+def scan_legend(content: str) -> Legend:
+    """A legend written plainly as symbols and status words, found without a model."""
+    found: dict[str, str] = {}
+    lines: list[str] = []
+    for line in content.splitlines():
+        for entry in _ENTRY_SPLIT_RE.split(line):
+            match = _DEFINITION_RE.fullmatch(entry)
+            if match is None or not _is_symbol(match["symbol"]):
+                continue
+            label = re.sub(r"[`*_~]", "", match["label"]).lower()
+            words = re.findall(r"[a-z']+", label)
+            if not 0 < len(words) <= LABEL_MAX_WORDS or set(words) - _LABEL_WORDS:
+                continue
+            statuses = [status for status in _STATUS_WORDS if _means(label, status)]
+            if len(statuses) != 1:
+                continue
+            found[match["symbol"]] = statuses[0]
+            if line.strip() not in lines:
+                lines.append(line.strip())
+    if len(set(found.values())) < LEGEND_MIN_STATUSES:
+        return Legend([], [])
+    pairs = [{"symbol": symbol, "status": status} for symbol, status in found.items()]
+    return Legend(pairs[:LEGEND_MAX_PAIRS], lines)
+
+
 def parse_books(reply: str) -> list[Book]:
     """The books in a model reply; unknown statuses count as untouched."""
     items = _reply_list(reply, "books")
@@ -193,24 +241,60 @@ def _is_rated(line: str) -> bool:
     return start is not None and bool(_STAR_RE.search(line, start))
 
 
-def apply_ratings(books: Sequence[Book], content: str) -> list[Book]:
-    """Count star-rated books as read, whatever the model made of them.
-
-    Only a finished book gets a rating, yet small models often call rated
-    books unfinished. A DNF may be rated too and stays a DNF.
-    """
+def _with_lines(
+    books: Sequence[Book], content: str
+) -> list[tuple[Book, str | None]]:
+    """Each book with the line that lists it, if one can be found."""
     lines = content.splitlines()
-    rated = []
+    paired = []
     for book in books:
         key = _title_key(book.title)
         index = next(
             (i for i, line in enumerate(lines) if key and key in _title_key(line)),
             None,
         )
+        line = None
         if index is not None:
             line, lines[index] = lines[index], ""
-            if book.status != STATUS_DNF and _is_rated(line):
-                book = replace(book, status=STATUS_READ)
+        paired.append((book, line))
+    return paired
+
+
+def apply_legend(
+    books: Sequence[Book], content: str, pairs: Sequence[dict]
+) -> list[Book]:
+    """Give each book the status of the legend symbol on its line.
+
+    Lines with no symbol, or with symbols that disagree, keep the model's answer.
+    """
+    legend = {
+        shorten_emojis(pair["symbol"]).replace(_VARIATION_SELECTOR, ""): pair["status"]
+        for pair in pairs
+    }
+    marked = []
+    for book, line in _with_lines(books, content):
+        text = (line or "").replace(_VARIATION_SELECTOR, "")
+        statuses = {
+            status
+            for symbol, status in legend.items()
+            if _is_symbol(symbol) and symbol in text
+        }
+        if len(statuses) == 1:
+            book = replace(book, status=statuses.pop())
+        marked.append(book)
+    return marked
+
+
+def apply_ratings(books: Sequence[Book], content: str) -> list[Book]:
+    """Count star-rated books as read, whatever the model made of them.
+
+    Only a finished book gets a rating, yet small models often call rated
+    books unfinished. A DNF may be rated too and stays a DNF.
+    """
+    rated = []
+    for book, line in _with_lines(books, content):
+        if line is not None and book.status != STATUS_DNF and _is_rated(line):
+            book = replace(book, status=STATUS_READ)
         rated.append(book)
     return rated
 
@@ -235,9 +319,11 @@ class TbrReader:
             prompt += "\n" + t("tbr.reader.hints", legend=legend_text(hints))
         view = model_view(content)
         reply = await self._complete(prompt, view, REPLY_MAX_TOKENS)
-        books = parse_books(reply)
-        # An older note may give stars a meaning of the member's own.
-        if any(_STAR_RE.search(shorten_emojis(hint["symbol"])) for hint in hints):
+        # The list's own legend overrides the older one.
+        legend = [*hints, *scan_legend(view).pairs]
+        books = apply_legend(parse_books(reply), view, legend)
+        # A legend may give stars a meaning of the member's own.
+        if any(_STAR_RE.search(shorten_emojis(pair["symbol"])) for pair in legend):
             return books
         return apply_ratings(books, view)
 
@@ -245,6 +331,9 @@ class TbrReader:
         content = model_view(content)
         if not content.strip():
             return Legend([], [])
+        plain = scan_legend(content)
+        if plain.pairs:
+            return plain
         reply = await self._complete(
             t("tbr.reader.legend_prompt"), content, LEGEND_MAX_TOKENS
         )

@@ -7,11 +7,32 @@ fetched fresh on every post so edits to it are always picked up.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import discord
 
 logger = logging.getLogger("bh2.reference")
+
+# Seconds between looks for a new post's opening message; uploads can be slow.
+FIRST_POST_DELAYS = (1, 2, 4, 8, 15, 30, 60, 120)
+
+
+async def wait_for_first_post(thread: discord.Thread) -> bool:
+    """Wait until a new forum thread holds its author's opening message.
+
+    Discord announces the thread first and refuses other messages until then.
+    """
+    for delay in (0, *FIRST_POST_DELAYS):
+        await asyncio.sleep(delay)
+        try:
+            # A forum post's opening message shares the thread's id.
+            await thread.fetch_message(thread.id)
+        except discord.HTTPException:
+            continue
+        return True
+    logger.warning("Thread %s never received its first post", thread.id)
+    return False
 
 
 def reference_payload(message: discord.Message) -> dict | None:

@@ -687,25 +687,25 @@ updates channel and that run is skipped; there is no fallback image.
 ## Monthly TBR
 
 Members keep a monthly "to be read" list in their own thread of a TBR forum. New
-threads get a pinned welcome message: a copy of the message chosen with `/tbr
-welcome set` (its text and embeds, read fresh each time so edits apply), or a
-built-in text while none is set (`message: none` goes back to it). A list counts
-when the thread owner posts it with the month, in full or abbreviated, in a
-heading (a line starting with `#`, `##` or `###` and a space, for example `##
-March`; no other wording is required) between 3 days before the 1st and the
-configured number of days after it (default 7). Only the first list of a month
-counts; the bot pins it in the thread (unpinning it if tracking moves or stops,
-and once its month is tallied) and reacts to it (`/tbr emoji set kind:
-tracking`, which also moves the reaction on lists already tracked; `emoji: none`
-restores the default), and if it is deleted the next qualifying message takes
-over. A tracked list edited to lose its month heading is dropped for the next
-qualifying one, if any, and taken back if a later edit restores the heading
-(lists an admin tracked without a heading are exempt). Other edits are not
-watched for new headings. A tracked list that is edited past the length limit
-gets the long-list warning (again only if it was shortened below the limit in
-between). The warning has a Dismiss button that only the thread owner can use to
-delete it. While the list is over the limit it also carries a ⚠️ reaction,
-removed once an edit brings it back under.
+threads get a pinned welcome message once their first post is in: a copy of the
+message chosen with `/tbr welcome set` (its text and embeds, read fresh each
+time so edits apply), or a built-in text while none is set (`message: none` goes
+back to it). A list counts when the thread owner posts it with the month, in
+full or abbreviated, in a heading (a line starting with `#`, `##` or `###` and a
+space, for example `## March`; no other wording is required) between 3 days
+before the 1st and the configured number of days after it (default 7). Only the
+first list of a month counts; the bot pins it in the thread (unpinning it if
+tracking moves or stops, and once its month is tallied) and reacts to it (`/tbr
+emoji set kind: tracking`, which also moves the reaction on lists already
+tracked; `emoji: none` restores the default), and if it is deleted the next
+qualifying message takes over. A tracked list edited to lose its month heading
+is dropped for the next qualifying one, if any, and taken back if a later edit
+restores the heading (lists an admin tracked without a heading are exempt).
+Other edits are not watched for new headings. A tracked list that is edited past
+the length limit gets the long-list warning (again only if it was shortened
+below the limit in between). The warning has a Dismiss button that only the
+thread owner can use to delete it. While the list is over the limit it also
+carries a ⚠️ reaction, removed once an edit brings it back under.
 
 The masterpost thread holds a pinned participant list per month, titled with the
 month's emoji (`/tbr emoji set kind: participants`, 📚 while unset). It is
@@ -734,7 +734,10 @@ progress earned, is posted in the masterpost. Members whose XP is frozen receive
 nothing; their XP is shown struck out with an ice cube. If a list cannot be read
 (model down or chatbot off) nobody is paid yet; the updates channel gets an
 alert with a Retry button. Members who leave, or whose thread is deleted, are
-dropped from unfinished months.
+dropped from unfinished months. A legend written as emojis next to status words
+(for example `FINISHED` or `DNF`) is read by code, and a book line carrying one
+of its symbols gets that status whatever the model answered; a legend in the
+list itself takes priority.
 
 ```
 /tbr channel set forum:
