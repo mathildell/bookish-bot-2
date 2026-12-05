@@ -30,7 +30,9 @@ tbr:
     unknown: "(couldn't be counted yet)"
   leaderboard:
     title: "## %{emoji} %{month} Leaderboard %{emoji2}"
-    intro: "Thank you for participating this month! <a:aBunnyHappyYay:1494163310826881244> Here are the base `%{participation}` XP for joining, plus the max `%{xp}` XP depending on your progress!"
+    intro: |-
+      Thank you for participating this month! <a:aBunnyHappyYay:1494163310826881244> 
+      Here are the base `%{participation}` XP for joining, plus the max `%{xp}` XP depending on your progress!
     completion: "> **%{percent}%** completed (%{read}/%{books} read, plus %{dnf} DNF)"
     frozen: "> %{frozen}~~**`%{xp}` XP**~~ (Level `%{l}`, `%{n}`/`%{needed}` XP)"
   failure:
