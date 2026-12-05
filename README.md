@@ -737,7 +737,8 @@ alert with a Retry button. Members who leave, or whose thread is deleted, are
 dropped from unfinished months. A legend written as emojis next to status words
 (for example `FINISHED` or `DNF`) is read by code, and a book line carrying one
 of its symbols gets that status whatever the model answered; a legend in the
-list itself takes priority.
+list itself takes priority. Legend lines the model mistakes for books are not
+counted.
 
 ```
 /tbr channel set forum:

@@ -188,10 +188,19 @@ def _is_symbol(symbol: str) -> bool:
     )
 
 
-def scan_legend(content: str) -> Legend:
-    """A legend written plainly as symbols and status words, found without a model."""
-    found: dict[str, str] = {}
-    lines: list[str] = []
+@dataclass(frozen=True)
+class _Definition:
+    """One "symbol means status" entry of a plainly written legend."""
+
+    symbol: str
+    status: str
+    label: str
+    entry: str
+    line: str
+
+
+def _definitions(content: str) -> list[_Definition]:
+    found = []
     for line in content.splitlines():
         for entry in _ENTRY_SPLIT_RE.split(line):
             match = _DEFINITION_RE.fullmatch(entry)
@@ -204,13 +213,40 @@ def scan_legend(content: str) -> Legend:
             statuses = [status for status in _STATUS_WORDS if _means(label, status)]
             if len(statuses) != 1:
                 continue
-            found[match["symbol"]] = statuses[0]
-            if line.strip() not in lines:
-                lines.append(line.strip())
+            found.append(
+                _Definition(match["symbol"], statuses[0], label, entry, line.strip())
+            )
+    return found
+
+
+def scan_legend(content: str) -> Legend:
+    """A legend written plainly as symbols and status words, found without a model."""
+    definitions = _definitions(content)
+    found = {item.symbol: item.status for item in definitions}
     if len(set(found.values())) < LEGEND_MIN_STATUSES:
         return Legend([], [])
     pairs = [{"symbol": symbol, "status": status} for symbol, status in found.items()]
-    return Legend(pairs[:LEGEND_MAX_PAIRS], lines)
+    return Legend(
+        pairs[:LEGEND_MAX_PAIRS], list(dict.fromkeys(i.line for i in definitions))
+    )
+
+
+def drop_definitions(books: Sequence[Book], content: str) -> list[Book]:
+    """Remove legend entries and status headings that were listed as books.
+
+    Models name them by their words, their emoji or both.
+    """
+    keys = {
+        _title_key(text)
+        for item in _definitions(content)
+        for text in (item.label, item.entry, item.symbol)
+    }
+    return [
+        book
+        for book in books
+        if _title_key(book.title) not in keys
+        and not _EMOJI_NAME_RE.fullmatch(book.title.strip())
+    ]
 
 
 def parse_books(reply: str) -> list[Book]:
@@ -245,7 +281,8 @@ def _with_lines(
     books: Sequence[Book], content: str
 ) -> list[tuple[Book, str | None]]:
     """Each book with the line that lists it, if one can be found."""
-    lines = content.splitlines()
+    legend = {item.line for item in _definitions(content)}
+    lines = ["" if line.strip() in legend else line for line in content.splitlines()]
     paired = []
     for book in books:
         key = _title_key(book.title)
@@ -321,7 +358,7 @@ class TbrReader:
         reply = await self._complete(prompt, view, REPLY_MAX_TOKENS)
         # The list's own legend overrides the older one.
         legend = [*hints, *scan_legend(view).pairs]
-        books = apply_legend(parse_books(reply), view, legend)
+        books = apply_legend(drop_definitions(parse_books(reply), view), view, legend)
         # A legend may give stars a meaning of the member's own.
         if any(_STAR_RE.search(shorten_emojis(pair["symbol"])) for pair in legend):
             return books

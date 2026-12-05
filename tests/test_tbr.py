@@ -212,6 +212,24 @@ class PlainLegendTests(unittest.TestCase):
         content = self.listing + "\n\U0001F41D = finished\n\U0001F33B = tbr"
         self.assertEqual(self._read(content, old)[0], "read")
 
+    def test_legend_entries_listed_as_books_are_dropped(self) -> None:
+        content = (
+            "\U0001F384 Not started\n\U0001F381 Finished\n\U0001F622 DNF\n"
+            "\U0001F381 **Dolly Parton, Songteller**\n\U0001F384 **Coraline**"
+        )
+        titles = ["Not started", "\U0001F381 Finished", "DNF", "\U0001F384",
+                  ":xmas_present:",
+                  "Dolly Parton, Songteller", "Coraline"]
+        reply = json.dumps(
+            {"books": [{"title": title, "status": "dnf"} for title in titles]}
+        )
+        chat = SimpleNamespace(complete_json=AsyncMock(return_value=reply))
+        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
+        self.assertEqual(
+            [(b.title, b.status) for b in asyncio.run(reader.read(content))],
+            [("Dolly Parton, Songteller", "read"), ("Coraline", "tbr")],
+        )
+
     def test_books_and_notes_are_not_a_legend(self) -> None:
         content = "\U0001F33B The Reading List\n\U0001F41D Finished 3 books\n- read\n- dnf"
         self.assertEqual(tbr_reader.scan_legend(content).pairs, [])
