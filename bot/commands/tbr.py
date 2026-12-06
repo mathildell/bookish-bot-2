@@ -641,7 +641,7 @@ def _inert(view: discord.ui.View) -> discord.ui.View:
     return view
 
 
-async def _preview_participants(interaction: discord.Interaction, month: str) -> None:
+async def _preview_participants(interaction: discord.Interaction, month: str, member: discord.Member | None = None) -> None:
     bot = bot_of(interaction)
     row = await bot.tbr.month(month)
     embeds = roster_embeds(
@@ -655,7 +655,7 @@ async def _preview_participants(interaction: discord.Interaction, month: str) ->
     await interaction.followup.send(embeds=embeds, ephemeral=True)
 
 
-async def _preview_reminder(interaction: discord.Interaction, month: str) -> None:
+async def _preview_reminder(interaction: discord.Interaction, month: str, member: discord.Member | None = None) -> None:
     bot = bot_of(interaction)
     if not bot.tbr.masterpost_thread_id:
         await _reply(interaction, "tbr.errors.not_configured")
@@ -682,7 +682,7 @@ async def _preview_reminder(interaction: discord.Interaction, month: str) -> Non
         )
 
 
-async def _preview_welcome(interaction: discord.Interaction, month: str) -> None:
+async def _preview_welcome(interaction: discord.Interaction, month: str, member: discord.Member | None = None) -> None:
     service = _service(interaction)
     source = await fetch_source_message(
         interaction.client,
@@ -699,7 +699,7 @@ async def _preview_welcome(interaction: discord.Interaction, month: str) -> None
     )
 
 
-async def _preview_long_list(interaction: discord.Interaction, month: str) -> None:
+async def _preview_long_list(interaction: discord.Interaction, month: str, member: discord.Member | None = None) -> None:
     await interaction.followup.send(
         t("tbr.long_list", limit=_service(interaction).char_limit),
         view=_inert(TbrDismissView()),
@@ -707,11 +707,27 @@ async def _preview_long_list(interaction: discord.Interaction, month: str) -> No
     )
 
 
-async def _preview_results(interaction: discord.Interaction, month: str) -> None:
+async def _preview_results(interaction: discord.Interaction, month: str, member: discord.Member | None = None) -> None:
     bot = bot_of(interaction)
-    readings = await preview(interaction.guild, bot.tbr, bot.tbr_reader, month)
+    readings = await preview(
+        interaction.guild,
+        bot.tbr,
+        bot.tbr_reader,
+        month,
+        user_id=member.id if member else None,
+    )
     if not readings:
-        await _reply(interaction, "tbr.planning.list.empty", month=month_label(month))
+        if member is not None:
+            await _reply(
+                interaction,
+                "tbr.dryrun.no_member_list",
+                user=member.mention,
+                month=month_label(month),
+            )
+        else:
+            await _reply(
+                interaction, "tbr.planning.list.empty", month=month_label(month)
+            )
         return
     rows = await review_rows(bot.tbr, readings)
     # First the admins' review as the tally would post it, then the results.
@@ -771,7 +787,9 @@ PREVIEWS = {
 
 @tbr_group.command(name="dryrun", description=t("tbr.dryrun.description"))
 @app_commands.describe(
-    message=t("tbr.dryrun.param_message"), month=t("tbr.planning.param_month")
+    message=t("tbr.dryrun.param_message"),
+    month=t("tbr.planning.param_month"),
+    member=t("tbr.dryrun.param_member"),
 )
 @app_commands.choices(
     message=[
@@ -783,12 +801,16 @@ async def dryrun(
     interaction: discord.Interaction,
     message: str = "results",
     month: str | None = None,
+    member: discord.Member | None = None,
 ) -> None:
     if not await require_admin(interaction):
+        return
+    if member is not None and message != "results":
+        await _reply(interaction, "tbr.dryrun.member_results_only")
         return
     target_month = await _month_argument(interaction, month)
     if target_month is None:
         return
     # Ephemeral followups only: a dry run must not show anything to members.
     await interaction.response.defer(ephemeral=True, thinking=True)
-    await PREVIEWS[message](interaction, target_month)
+    await PREVIEWS[message](interaction, target_month, member)

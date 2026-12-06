@@ -798,13 +798,21 @@ async def _read_entry(
 
 
 async def preview(
-    guild: discord.Guild, service: TbrService, reader: TbrReader, month: str
+    guild: discord.Guild,
+    service: TbrService,
+    reader: TbrReader,
+    month: str,
+    user_id: int | None = None,
 ) -> list[Reading]:
-    """Read every list of a month without storing results, paying or posting.
+    """Read every list of a month (or one member's) without storing results, paying or posting.
 
     Legends read on the way are saved, so the tally need not repeat them.
     """
-    entries = await service.entries(month)
+    entries = [
+        entry
+        for entry in await service.entries(month)
+        if user_id is None or entry.user_id == user_id
+    ]
     lookups = await resolve_member_lookups(
         guild, [entry.user_id for entry in entries]
     )

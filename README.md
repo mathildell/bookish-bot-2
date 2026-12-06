@@ -756,7 +756,7 @@ counted.
 /tbr planning set member: message: [month:]
 /tbr planning remove member: [month:]
 /tbr planning list [month:]
-/tbr dryrun [message:] [month:]
+/tbr dryrun [message:] [month:] [member:]
 ```
 **Permissions:** 🔒 Admin
 
@@ -766,7 +766,7 @@ results (default: the admin review as it would be posted, then the leaderboard
 and any list that could not be read), participant list, reminder, welcome or
 long list warning), without paying, pinging or posting, and `limit` sets the
 list length above which the owner is warned it may be cut off (default 3000
-characters). `month` is a month name or `YYYY-MM`.
+characters). `month` is a month name or `YYYY-MM`. With `member`, the results preview reads only that member's list, to check it is understood.
 
 ## Settings
 
