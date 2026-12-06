@@ -38,7 +38,7 @@ _ENTRY_SPLIT_RE = re.compile(r"[|;,\u2022\u00b7]| / ")
 _EMOJI_NAME_RE = re.compile(r":\w+:")
 _NEGATED_RE = re.compile(
     r"\b(?:(?:did not|didn't|not) finish(?:ed)?|not (?:yet )?(?:read|started)"
-    r"|to read|unread)\b"
+    r"|to (?:be )?read|unread)\b"
 )
 _STATUS_WORDS = {
     "read": re.compile(r"\b(?:read|finished|done|completed?)\b"),
@@ -47,7 +47,7 @@ _STATUS_WORDS = {
         r"|gave up|dropped)\b"
     ),
     "reading": re.compile(r"\b(?:reading|current\w*|in progress|started)\b"),
-    "tbr": re.compile(r"\b(?:tbr|not (?:yet )?(?:read|started)|to read|unread)\b"),
+    "tbr": re.compile(r"\b(?:tbr|not (?:yet )?(?:read|started)|to (?:be )?read|unread)\b"),
 }
 
 
@@ -60,7 +60,7 @@ _DEFINITION_RE = re.compile(
 _LABEL_WORDS = frozenset(
     "read reads reading finished finish done complete completed dnf dnfs dnfed"
     " did didn't not abandoned gave up dropped current currently in progress"
-    " started tbr yet to unread and new favorite favorited favourite favourited"
+    " started tbr yet to be unread and new favorite favorited favourite favourited"
     " loved book books".split()
 )
 LABEL_MAX_WORDS = 5

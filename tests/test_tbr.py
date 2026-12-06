@@ -234,6 +234,26 @@ class PlainLegendTests(unittest.TestCase):
         content = "\U0001F33B The Reading List\n\U0001F41D Finished 3 books\n- read\n- dnf"
         self.assertEqual(tbr_reader.scan_legend(content).pairs, [])
 
+    def test_to_be_read_symbol_forces_tbr_over_the_models_guess(self) -> None:
+        content = (
+            ":TBR_purple: To be Read\n:Whirl: Finished\n"
+            ":TBR_purple: Beauty\n:Whirl: Making Merry"
+        )
+        reply = json.dumps(
+            {
+                "books": [
+                    {"title": "Beauty", "status": "read"},
+                    {"title": "Making Merry", "status": "read"},
+                ]
+            }
+        )
+        chat = SimpleNamespace(complete_json=AsyncMock(return_value=reply))
+        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
+        self.assertEqual(
+            [(b.title, b.status) for b in asyncio.run(reader.read(content))],
+            [("Beauty", "tbr"), ("Making Merry", "read")],
+        )
+
 
 class RatingTests(unittest.TestCase):
     def _statuses(self, content: str, *replies, hints=()) -> list[str]:
