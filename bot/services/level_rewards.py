@@ -215,19 +215,22 @@ async def sync_member_roles(
     """
     target_id = service.role_for_level(level)
     add_role = guild.get_role(target_id) if target_id is not None else None
-    held = {role.id for role in member.roles}
-    remove_roles = [
-        role
-        for role_id in service.role_ids
-        if role_id != target_id
-        and role_id in held
-        and (role := guild.get_role(role_id)) is not None
-    ]
     reason = t("level.rewards.reason")
     try:
+        # The member object may be a stale cache snapshot, so read the roles
+        # Discord currently holds before deciding what to remove.
+        current = await guild.fetch_member(member.id)
+        held = {role.id for role in current.roles}
+        remove_roles = [
+            role
+            for role_id in service.role_ids
+            if role_id != target_id
+            and role_id in held
+            and (role := guild.get_role(role_id)) is not None
+        ]
         if remove_roles:
             await member.remove_roles(*remove_roles, atomic=False, reason=reason)
-        if add_role is not None and add_role not in member.roles:
+        if add_role is not None and add_role.id not in held:
             await member.add_roles(add_role, atomic=False, reason=reason)
     except discord.HTTPException:
         logger.warning("Could not sync level roles for %s", member.id, exc_info=True)
