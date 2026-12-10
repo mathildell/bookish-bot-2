@@ -1212,12 +1212,46 @@ class LegendTests(unittest.TestCase):
             service.save_legend.assert_awaited_once()
 
 
+class ParticipantRoleTests(unittest.TestCase):
+    def test_gives_the_role_to_participants_and_takes_it_from_the_rest(self):
+        keeper = SimpleNamespace(id=1, roles=[], add_roles=AsyncMock())
+        leaver = SimpleNamespace(id=2, remove_roles=AsyncMock())
+        role = SimpleNamespace(id=9, members=[leaver])
+        keeper.roles = []
+        guild = SimpleNamespace(
+            get_role=lambda role_id: role,
+            get_member=lambda user_id: keeper if user_id == 1 else None,
+        )
+        service = SimpleNamespace(
+            participant_role_id=9, participant_ids=AsyncMock(return_value={1, 3})
+        )
+        asyncio.run(tbr_events.sync_participant_role(guild, service))
+        keeper.add_roles.assert_awaited_once()
+        leaver.remove_roles.assert_awaited_once()
+
+    def test_does_nothing_without_a_role(self):
+        service = SimpleNamespace(participant_role_id=None)
+        asyncio.run(tbr_events.sync_participant_role(None, service))
+
+    def test_reminder_pings_the_role_instead_of_members(self):
+        entry = SimpleNamespace(user_id=5, thread_id=2, message_id=3)
+        messages = tbr_events.reminder_messages(
+            MasterpostEmbedTests.client,
+            1,
+            [tbr_events.Reading(entry)],
+            link="x",
+            when=datetime(2026, 12, 31),
+            role_id=9,
+        )
+        self.assertEqual(messages[0]["content"], "<@&9>")
+
+
 class RosterUpkeepTests(unittest.TestCase):
     def test_the_hourly_run_redraws_unfinished_lists(self) -> None:
         row = SimpleNamespace(
             month="2026-12", state="review", review_message_ids=[1]
         )
-        service = SimpleNamespace(unfinished_months=AsyncMock(return_value=[row]))
+        service = SimpleNamespace(participant_role_id=None, unfinished_months=AsyncMock(return_value=[row]))
         with patch.object(tbr_events, "update_roster", AsyncMock()) as redraw:
             asyncio.run(tbr_events.run_due(None, service, None))
         redraw.assert_awaited_once_with(None, service, "2026-12")
@@ -1231,6 +1265,7 @@ class NewRosterTests(unittest.TestCase):
             state="open", roster_message_id=None, emoji=None, emoji2=None
         )
         service = SimpleNamespace(
+            participant_role_id=None,
             client=MasterpostEmbedTests.client,
             month=AsyncMock(return_value=row),
             entries=AsyncMock(
@@ -1329,6 +1364,7 @@ class CommandTreeTests(unittest.TestCase):
                 "channel",
                 "masterpost",
                 "welcome",
+                "role",
                 "emoji",
                 "xp",
                 "window",

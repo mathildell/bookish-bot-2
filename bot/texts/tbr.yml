@@ -33,6 +33,8 @@ tbr:
     intro: |-
       Thank you for participating this month! <a:aBunnyHappyYay:1494163310826881244> 
       Here are the base `%{participation}` XP for joining, plus the max `%{xp}` XP depending on your progress!
+    entry: "> ### %{place} %{mention}"
+    entry_unplaced: "> ### %{mention}"
     completion: "> **%{percent}%** completed (%{read}/%{books} read, plus %{partial} partial)"
     frozen: "> %{frozen}~~**`%{xp}` XP**~~ (Level `%{l}`, `%{n}`/`%{needed}` XP)"
   review:
@@ -139,6 +141,13 @@ tbr:
       param_message: "Link to the message, or 'none' to use the built-in text"
       success: "New TBR threads will get a copy of %{link}."
       cleared: "New TBR threads will get the built-in welcome text."
+  role:
+    group_description: "The role held by TBR participants"
+    audit_reason: "Monthly TBR participation"
+    set:
+      description: "Set the role given to members while they take part in the monthly TBR"
+      param_role: "The participant role"
+      success: "Participants now get %{role} while their list is pending, and it is pinged instead of each member."
   limit:
     group_description: "The long list warning"
     set:
@@ -154,6 +163,7 @@ tbr:
       **Long list warning:** %{limit} characters
       **Maximum XP:** %{xp} (plus %{participation} for taking part)
       **Tracking emoji:** %{tracking}
+      **Participant role:** %{role}
       **Welcome message:** %{welcome}
     unset: "not set"
     welcome_default: "built-in text"

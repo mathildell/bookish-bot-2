@@ -1274,9 +1274,13 @@ class FakeLevelMember:
 class FakeLevelGuild:
     def __init__(self, *roles: FakeLevelRole) -> None:
         self._roles = {role.id: role for role in roles}
+        self.member: FakeLevelMember | None = None
 
     def get_role(self, role_id: int) -> FakeLevelRole | None:
         return self._roles.get(role_id)
+
+    async def fetch_member(self, member_id: int) -> FakeLevelMember:
+        return self.member
 
 
 class SyncMemberRolesTests(unittest.IsolatedAsyncioTestCase):
@@ -1290,27 +1294,32 @@ class SyncMemberRolesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_promotes_and_removes_previous_reward(self) -> None:
         member = FakeLevelMember(self.roles[10])
+        self.guild.member = member
         ok = await sync_member_roles(self.guild, member, 5, self.service)
         self.assertTrue(ok)
         self.assertEqual({r.id for r in member.roles}, {50})
 
     async def test_demotion_removes_higher_reward(self) -> None:
         member = FakeLevelMember(self.roles[100])
+        self.guild.member = member
         await sync_member_roles(self.guild, member, 1, self.service)
         self.assertEqual({r.id for r in member.roles}, {10})
 
     async def test_below_first_reward_clears_all(self) -> None:
         member = FakeLevelMember(self.roles[10], self.roles[999])
+        self.guild.member = member
         await sync_member_roles(self.guild, member, 0, self.service)
         self.assertEqual({r.id for r in member.roles}, {999})
 
     async def test_non_reward_roles_are_left_alone(self) -> None:
         member = FakeLevelMember(self.roles[10], self.roles[999])
+        self.guild.member = member
         await sync_member_roles(self.guild, member, 10, self.service)
         self.assertEqual({r.id for r in member.roles}, {999, 100})
 
     async def test_no_api_call_when_reward_unchanged(self) -> None:
         member = FakeLevelMember(self.roles[10])
+        self.guild.member = member
         ok = await sync_member_roles(self.guild, member, 4, self.service)
         self.assertTrue(ok)
         self.assertEqual(member.calls, [])

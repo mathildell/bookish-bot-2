@@ -771,6 +771,7 @@ tracking.
 /tbr channel set forum:
 /tbr masterpost set thread:
 /tbr welcome set message:
+/tbr role set role:
 /tbr emoji set kind: emoji: [emoji2:] [month:]
 /tbr xp set amount:
 /tbr window set days:

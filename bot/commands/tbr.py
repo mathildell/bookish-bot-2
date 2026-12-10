@@ -44,6 +44,7 @@ from ..services.tbr_events import (
     review_rows,
     set_counts,
     set_tracking,
+    sync_participant_role,
     update_roster,
     welcome_text,
 )
@@ -78,6 +79,9 @@ welcome_group = app_commands.Group(
     name="welcome",
     description=t("tbr.welcome_message.group_description"),
     parent=tbr_group,
+)
+role_group = app_commands.Group(
+    name="role", description=t("tbr.role.group_description"), parent=tbr_group
 )
 limit_group = app_commands.Group(
     name="limit", description=t("tbr.limit.group_description"), parent=tbr_group
@@ -370,6 +374,24 @@ async def set_welcome(interaction: discord.Interaction, message: str) -> None:
     )
 
 
+@role_group.command(name="set", description=t("tbr.role.set.description"))
+@app_commands.describe(role=t("tbr.role.set.param_role"))
+async def set_role(interaction: discord.Interaction, role: discord.Role) -> None:
+    if not await require_admin(interaction):
+        return
+    service = _service(interaction)
+    previous = service.participant_role_id
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    await service.set_participant_role(role.id)
+    if previous not in (None, role.id):
+        old = interaction.guild.get_role(previous)
+        if old is not None:
+            for member in list(old.members):
+                await member.remove_roles(old, reason=t("tbr.role.audit_reason"))
+    await sync_participant_role(interaction.guild, service)
+    await _reply(interaction, "tbr.role.set.success", role=role.mention)
+
+
 EMOJI_TRACKING = "tracking"
 EMOJI_PARTICIPANTS = "participants"
 
@@ -517,6 +539,9 @@ async def view(interaction: discord.Interaction) -> None:
         xp=service.max_xp,
         participation=PARTICIPATION_XP,
         tracking=service.tracking_emoji,
+        role=f"<@&{service.participant_role_id}>"
+        if service.participant_role_id
+        else unset,
         welcome=jump_url(
             interaction.guild_id,
             service.welcome_channel_id,

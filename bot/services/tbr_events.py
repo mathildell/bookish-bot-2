@@ -549,10 +549,33 @@ async def _may_open_roster(service: TbrService, month: str) -> bool:
     return all(row.month >= month for row in await service.unfinished_months())
 
 
+async def sync_participant_role(guild: discord.Guild, service: TbrService) -> None:
+    """Give the participant role to whoever has a pending list, take it from the rest."""
+    if service.participant_role_id is None:
+        return
+    role = guild.get_role(service.participant_role_id)
+    if role is None:
+        logger.warning("TBR participant role %s no longer exists", service.participant_role_id)
+        return
+    wanted = await service.participant_ids()
+    reason = t("tbr.role.audit_reason")
+    try:
+        for member in list(role.members):
+            if member.id not in wanted:
+                await member.remove_roles(role, reason=reason)
+        for user_id in wanted:
+            member = guild.get_member(user_id)
+            if member is not None and role not in member.roles:
+                await member.add_roles(role, reason=reason)
+    except discord.HTTPException:
+        logger.warning("Could not update the TBR participant role", exc_info=True)
+
+
 async def refresh_roster(
     guild: discord.Guild, service: TbrService, month: str
 ) -> None:
     """Create or update the month's pinned participant list in the masterpost."""
+    await sync_participant_role(guild, service)
     thread = await _open_masterpost(guild, service)
     row = await service.month(month)
     if thread is None or row is None or row.state == STATE_DONE:
@@ -619,8 +642,12 @@ def reminder_messages(
     *,
     link: str,
     when: datetime,
+    role_id: int | None = None,
 ) -> list[dict]:
-    """The reminder as ``send`` arguments: pings as text, progress in embeds."""
+    """The reminder as ``send`` arguments: pings as text, progress in embeds.
+
+    With a participant role the role is pinged instead of each member.
+    """
     intro = t(
         "tbr.reminder.content",
         link=link,
@@ -636,8 +663,12 @@ def reminder_messages(
     )
 
     pings = [""]
-    for reading in readings:
-        mention = f"<@{reading.entry.user_id}>"
+    mentions = (
+        [f"<@&{role_id}>"]
+        if role_id
+        else [f"<@{reading.entry.user_id}>" for reading in readings]
+    )
+    for mention in mentions:
         if len(pings[-1]) + len(mention) + 1 > MESSAGE_LIMIT:
             pings.append("")
         pings[-1] = f"{pings[-1]} {mention}".strip()
@@ -687,13 +718,14 @@ async def send_reminder(
                 readings,
                 link=jump_url(guild.id, thread.id, row.roster_message_id),
                 when=tally_time(month),
+                role_id=service.participant_role_id,
             )
             try:
                 for message in messages:
                     await thread.send(
                         **message,
                         allowed_mentions=discord.AllowedMentions(
-                            users=True, roles=False, everyone=False
+                            users=True, roles=True, everyone=False
                         ),
                     )
             except discord.HTTPException:
@@ -874,7 +906,7 @@ def ranked_entries(standings: list[Standing]) -> list[str]:
             "\n".join(
                 (
                     t(
-                        "level.xp.leaderboard.entry",
+                        "tbr.leaderboard.entry" if place < 3 else "tbr.leaderboard.entry_unplaced",
                         place=placement(place),
                         mention=f"<@{standing.user_id}>",
                     ),
@@ -1178,6 +1210,11 @@ async def publish(
         results = [standing_of(entry) for entry in await service.entries(month)]
         if results:
             try:
+                ping = (
+                    f"<@&{service.participant_role_id}>"
+                    if service.participant_role_id
+                    else None
+                )
                 for embed in leaderboard_embeds(
                     client,
                     month,
@@ -1186,7 +1223,14 @@ async def publish(
                     emoji=row.emoji,
                     emoji2=row.emoji2,
                 ):
-                    await masterpost.send(embed=embed)
+                    await masterpost.send(
+                        content=ping,
+                        embed=embed,
+                        allowed_mentions=discord.AllowedMentions(
+                            roles=True, users=False, everyone=False
+                        ),
+                    )
+                    ping = None
             except discord.HTTPException:
                 logger.warning("Could not post the TBR leaderboard", exc_info=True)
                 return "failed"
@@ -1195,6 +1239,7 @@ async def publish(
             await _unpin_list(guild, entry)
         await post_review(guild, service, month, publisher=publisher)
         await service.update_month(month, state=STATE_DONE)
+        await sync_participant_role(guild, service)
         for member, level in level_ups:
             await announce_level_up(masterpost, member, level)
         # Lists held back until this month was closed can go up now.
@@ -1212,6 +1257,7 @@ async def run_due(
 ) -> None:
     """Send reminders and open reviews that have come due."""
     now = now or utcnow()
+    await sync_participant_role(guild, service)
     # Repairs participant lists that an earlier update failed to reach.
     for row in await service.unfinished_months():
         await update_roster(guild, service, row.month)

@@ -272,6 +272,7 @@ class TbrService:
         self.welcome_channel_id: int | None = None
         self.welcome_message_id: int | None = None
         self.custom_tracking_emoji: str | None = None
+        self.participant_role_id: int | None = None
         # Lists dropped for losing their heading, taken back if an edit restores it.
         self.lapsed: set[int] = set()
         # Serialises tracking changes and the tally against each other.
@@ -299,6 +300,7 @@ class TbrService:
         self.welcome_channel_id = row.welcome_channel_id if row else None
         self.welcome_message_id = row.welcome_message_id if row else None
         self.custom_tracking_emoji = row.tracking_emoji if row else None
+        self.participant_role_id = row.participant_role_id if row else None
 
     async def set_forum_channel(self, channel_id: int) -> None:
         await self._update_settings(forum_channel_id=channel_id)
@@ -323,6 +325,20 @@ class TbrService:
     async def set_tracking_emoji(self, emoji: str | None) -> None:
         await self._update_settings(tracking_emoji=emoji)
         self.custom_tracking_emoji = emoji
+
+    async def set_participant_role(self, role_id: int | None) -> None:
+        await self._update_settings(participant_role_id=role_id)
+        self.participant_role_id = role_id
+
+    async def participant_ids(self) -> set[int]:
+        """Members with a list in a month that has not been published yet."""
+        async with session_scope() as session:
+            rows = await session.execute(
+                select(TbrEntry.user_id)
+                .join(TbrMonth, TbrMonth.month == TbrEntry.month)
+                .where(TbrMonth.state != STATE_DONE)
+            )
+            return set(rows.scalars())
 
     async def set_welcome_message(
         self, channel_id: int | None, message_id: int | None

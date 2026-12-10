@@ -1105,6 +1105,10 @@ class TbrSetting(Base):
     welcome_message_id: Mapped[int | None] = mapped_column(
         BigInteger, nullable=True
     )
+    # Held by everyone with a list in a month that is not yet published.
+    participant_role_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
 
 
 class TbrMonth(Base):
