@@ -10,14 +10,14 @@ import json
 import unittest
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 
 from bot.commands import tbr as tbr_commands
 from bot.services import tbr as tbr_service
 from bot.services import tbr_events, tbr_reader
-from bot.services.chat import ChatService
+from bot.services.chat import ChatService, ChatUnavailableError
 from bot.services.level import LevelChangeResult
 from bot.services.members import MemberLookup
 from bot.services.text import placement
@@ -140,164 +140,464 @@ class ScoreTests(unittest.TestCase):
         self.assertIn(t("level.frozen"), block)
 
 
+BELLA = (
+    "<:TBR_purple:3>  To be Read\n<:BookMagicWhirl:4>  Finished \n"
+    "<:zzmilkbook:2>  Currently Reading\n<:mPingu:6>  DNF\n\n"
+    "# <a:xmas:1> Bella's December TBR <a:xmas:1>\n\n"
+    "<:zzmilkbook:2> A Court of Splintered Harmony\n"
+    "<:TBR_purple:3> A Pack of Cozy\n"
+    "<:BookMagicWhirl:4> Better Not Pout\n"
+    "<:zzmilkbook:2>Long Live Evil\n"
+    "<:BookMagicWhirl:4>  Hockey Boy\n"
+    "<:mPingu:6> Beauty\n"
+    "<:TBR_purple:3> Zero Pucks Given\n"
+    "-# I'll stop now <:mCackle:5>"
+)
+
+
+def _reader(reply=None, *, chat_enabled=True):
+    chat = SimpleNamespace(
+        complete_json=AsyncMock(
+            return_value=reply if isinstance(reply, str) else json.dumps(reply or {"markers": {}})
+        )
+    )
+    return tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=chat_enabled)), chat
+
+
+def _statuses(content, hints=(), reply=None):
+    reader, _ = _reader(reply)
+    return [(b.title, b.status) for b in asyncio.run(reader.read(content, hints))]
+
+
+class StatusWordsTests(unittest.TestCase):
+    def test_wording_becomes_a_status(self) -> None:
+        for wording, status in (
+            ("FINISHED", "read"),
+            ("Read & Favorited", "read"),
+            ("`DNF`", "dnf"),
+            ("did not finish", "dnf"),
+            ("Currently Reading", "reading"),
+            ("in progress", "reading"),
+            ("To be Read", "tbr"),
+            ("Not started", "tbr"),
+            ("Paused", "tbr"),
+        ):
+            self.assertEqual(tbr_reader.status_of(wording), status, wording)
+
+    def test_longer_phrases_win_over_the_words_inside_them(self) -> None:
+        self.assertEqual(tbr_reader.status_of("to be read"), "tbr")
+        self.assertEqual(tbr_reader.status_of("not started"), "tbr")
+
+    def test_unknown_or_conflicting_wording_is_not_a_status(self) -> None:
+        for wording in ("Audiobook", "Made Progress", "read and dnf", "Dune Messiah", ""):
+            self.assertIsNone(tbr_reader.status_of(wording), wording)
+
+
 class ReaderTests(unittest.TestCase):
-    def test_parses_a_fenced_reply(self) -> None:
-        reply = '```json\n{"books": [{"title": "A", "status": "READ"}, {"title": "B", "status": "?"}]}\n```'
+    def test_a_legend_in_the_post_gives_every_line_its_status(self) -> None:
         self.assertEqual(
-            [book.status for book in tbr_reader.parse_books(reply)], ["read", "tbr"]
+            _statuses(BELLA),
+            [
+                ("A Court of Splintered Harmony", "reading"),
+                ("A Pack of Cozy", "tbr"),
+                ("Better Not Pout", "read"),
+                ("Long Live Evil", "reading"),
+                ("Hockey Boy", "read"),
+                ("Beauty", "dnf"),
+                ("Zero Pucks Given", "tbr"),
+            ],
         )
 
-    def test_rejects_garbage(self) -> None:
-        for reply in ("nope", "{}", '{"books": "x"}', '{"books": [1]}'):
-            with self.assertRaises(tbr_reader.TbrReadError):
-                tbr_reader.parse_books(reply)
+    def test_plain_text_legends_in_every_layout(self) -> None:
+        content = (
+            "### Legend\n\U0001f33b  \u2014  `TBR`\n\U0001f41d  \u2014  `FINISHED`\n"
+            "\U0001f34b  \u2014  `DNF`\n:b: - Currently Reading\n"
+            "\U0001f33b **Dune** by Frank Herbert\n\U0001f41d **Emma** by Jane Austen\n"
+            "\U0001f34b Ulysses\n:b:Hobbit"
+        )
+        self.assertEqual(
+            _statuses(content),
+            [
+                ("Dune** by Frank Herbert".replace("**", ""), "tbr"),
+                ("Emma by Jane Austen", "read"),
+                ("Ulysses", "dnf"),
+                ("Hobbit", "reading"),
+            ],
+        )
 
-    def test_chatbot_off_never_calls_the_model(self) -> None:
-        chat = SimpleNamespace(complete_json=AsyncMock())
-        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=False))
-        with self.assertRaises(tbr_reader.TbrReadError):
-            asyncio.run(reader.read("## March"))
+    def test_a_one_line_legend_keeps_each_entry_apart(self) -> None:
+        content = (
+            "\U0001f41d finished | \U0001f34b DNF | \U0001f33b in progress\n"
+            "\U0001f41d Dune\n\U0001f34b Emma\n\U0001f33b Oz"
+        )
+        self.assertEqual(
+            _statuses(content),
+            [("Dune", "read"), ("Emma", "dnf"), ("Oz", "reading")],
+        )
+
+    def test_letters_are_not_symbols(self) -> None:
+        content = "V = read | X = dnf\nDune V\nEmma X"
+        self.assertEqual(
+            [status for _, status in _statuses(content)], ["tbr", "tbr", "tbr"]
+        )
+
+    def test_a_heading_gives_its_section_a_status(self) -> None:
+        content = (
+            ":hohoho: **Holiday Picks** :hohoho:\n- Silent Night\n- Snowed Inn\n"
+            ":check_red: **Done** :check_red:\n- Zero Judgment  3:star:\n- Muneca"
+        )
+        self.assertEqual(
+            _statuses(content),
+            [
+                ("Silent Night", "tbr"),
+                ("Snowed Inn", "tbr"),
+                ("Zero Judgment  3", "read"),
+                ("Muneca", "read"),
+            ],
+        )
+
+    def test_a_marker_beats_the_heading_it_sits_under(self) -> None:
+        content = ":x: - DNF\n:y: - Finished\n## Finished\n:x: Dune\n:z: Emma"
+        self.assertEqual(_statuses(content), [("Dune", "dnf"), ("Emma", "read")])
+
+    def test_tags_are_markers_too(self) -> None:
+        content = "## books\nfirst book `IN PROGRESS`\nsecond book `TBR`"
+        self.assertEqual(
+            _statuses(content),
+            [("first book", "reading"), ("second book", "tbr")],
+        )
+
+    def test_unexplained_markers_never_make_a_book_read(self) -> None:
+        content = (
+            "## December's Plan\n- The Silmarillion\n- A Christmas Carol\n"
+            "- Nonfiction <a:aMushroomGiggle:1>"
+        )
+        self.assertEqual({s for _, s in _statuses(content)}, {"tbr"})
+
+    def test_legend_goals_and_chatter_are_not_books(self) -> None:
+        content = (
+            "<:a:1> Not started\n<:b:2> Finished\n---\n"
+            "<:a:1> **Dune** by Frank Herbert\n<:b:2> **Emma** by Jane Austen\n"
+            "Monthly Goal: 1/10\n- Yearly: 187/100 books\n"
+            "This finishes off bingo and I read more than this in a month.\n"
+            "https://example.com/gif"
+        )
+        self.assertEqual(
+            _statuses(content),
+            [("Dune by Frank Herbert", "tbr"), ("Emma by Jane Austen", "read")],
+        )
+
+    def test_long_titles_are_still_books(self) -> None:
+        title = "Beyond the Wand: The Magic & Mayhem of Growing Up a Wizard - Tom Felton"
+        self.assertEqual(_statuses(f"> - {title}"), [(title, "tbr")])
+
+    def test_a_line_struck_through_from_end_to_end_is_a_dnf(self) -> None:
+        content = (
+            ":a: - Currently Reading\n:b: - Finished\n"
+            ":b: ~~Emma~~\n:a: ~~Dune by Frank~~ \u2b50\n:a: Oz\n"
+            "## Done\n:a: ~~Ulysses~~\n:a: Hobbit"
+        )
+        self.assertEqual(
+            _statuses(content),
+            [
+                ("Emma", "dnf"),
+                ("Dune by Frank", "dnf"),
+                ("Oz", "reading"),
+                ("Ulysses", "dnf"),
+                ("Hobbit", "reading"),
+            ],
+        )
+
+    def test_a_partly_struck_line_is_not_a_dnf(self) -> None:
+        content = (
+            ":a: - Currently Reading\n:b: - Finished\n"
+            ":a: Dune by ||~~Frank~~||\n:b: ~~Emma~~ by Jane\n:a: Oz"
+        )
+        self.assertEqual(
+            [status for _, status in _statuses(content)],
+            ["reading", "read", "reading"],
+        )
+
+    def test_paused_books_count_as_not_started(self) -> None:
+        self.assertEqual(
+            _statuses(":a: Paused\n:b: Finished\n:a: Dune"), [("Dune", "tbr")]
+        )
+
+    def test_a_saved_legend_fills_in_what_the_list_does_not_explain(self) -> None:
+        hints = [{"symbol": ":BookMagicWhirl:", "status": "read"}]
+        content = BELLA.split("# <a:xmas")[1]
+        self.assertEqual(
+            _statuses("# <a:xmas" + content, hints)[2], ("Better Not Pout", "read")
+        )
+
+    def test_the_lists_own_legend_beats_the_saved_one(self) -> None:
+        hints = [{"symbol": ":BookMagicWhirl:", "status": "dnf"}]
+        self.assertEqual(_statuses(BELLA, hints)[2], ("Better Not Pout", "read"))
+
+    def test_an_empty_post_has_no_books(self) -> None:
+        self.assertEqual(_statuses("  "), [])
+
+
+class FaceValueTests(unittest.TestCase):
+    def test_names_and_check_marks_mean_what_they_say(self) -> None:
+        for marker, status in (
+            (":read:", "read"),
+            (":done:", "read"),
+            (":Finished:", "read"),
+            (":to_read:", "tbr"),
+            (":currently_reading:", "reading"),
+            (":dnf:", "dnf"),
+            (":DNF2:", "dnf"),
+            (":check:", "read"),
+            ("\u2705", "read"),
+            ("\u2714", "read"),
+        ):
+            self.assertEqual(tbr_reader.face_value(marker), status, marker)
+
+    def test_other_names_say_nothing(self) -> None:
+        for marker in (":giggle:", ":BunnyReading:", ":xmas_present:", ":x1:", "\u2b50"):
+            self.assertIsNone(tbr_reader.face_value(marker), marker)
+
+    def test_they_count_without_a_legend_and_without_the_model(self) -> None:
+        reader, chat = _reader()
+        content = ":read: Dune\n:read: Emma\n\u2705 Oz\n:dnf: Hobbit\n:tbr: Ulysses"
+        books = asyncio.run(reader.read(content))
+        self.assertEqual(
+            [b.status for b in books], ["read", "read", "read", "dnf", "tbr"]
+        )
+        chat.complete_json.assert_not_called()
+
+    def test_a_legend_overrides_a_name(self) -> None:
+        content = ":read: - Currently Reading\n:dnf: - Finished\n:read: Dune\n:dnf: Oz"
+        self.assertEqual(
+            _statuses(content), [("Dune", "reading"), ("Oz", "read")]
+        )
+
+
+class ChatterTests(unittest.TestCase):
+    ORIOLE = (
+        "Favorite genres: sci-fi, low fantasy, whatever else I found on the wall\n\n"
+        "I might have to get Nitro again. It has been a month.\n\n"
+        "\U0001f4da TBR\n<:r:1> read\n\n"
+        "December TBR\n<:r:1> Hollywood, Ending\n<:r:1> Friends with Secrets\n"
+        "\U0001f4da  The Boxcar Librarian\n\n"
+        "This finishes off bingo and I read more than this in a month.\n\n"
+        "https://example.com/gif"
+    )
+
+    def test_remarks_and_captions_around_the_list_are_not_books(self) -> None:
+        self.assertEqual(
+            _statuses(self.ORIOLE),
+            [
+                ("Hollywood, Ending", "read"),
+                ("Friends with Secrets", "read"),
+                ("The Boxcar Librarian", "tbr"),
+            ],
+        )
+
+    def test_a_note_among_marked_lines_is_not_a_book(self) -> None:
+        content = (
+            "__Paused Reads__\n*In Progress reads <:a:1> that may make an appearance*\n"
+            "<:h:2> Rooftoppers\n<:h:2> Dune Messiah"
+        )
+        self.assertEqual(
+            [title for title, _ in _statuses(content)], ["Rooftoppers", "Dune Messiah"]
+        )
+
+    def test_unmarked_lists_keep_every_line(self) -> None:
+        content = "## books\nDune\nEmma\n\n## essays\nOz\nHobbit"
+        self.assertEqual(
+            [title for title, _ in _statuses(content)], ["Dune", "Emma", "Oz", "Hobbit"]
+        )
+
+    def test_without_any_list_every_paragraph_is_a_book(self) -> None:
+        self.assertEqual(
+            [title for title, _ in _statuses("Dune\n\nEmma\n\nOz")],
+            ["Dune", "Emma", "Oz"],
+        )
+
+    def test_a_single_line_under_a_heading_is_a_list(self) -> None:
+        content = "## Done\nDune\nEmma\n## Next\nOz"
+        self.assertEqual(
+            [title for title, _ in _statuses(content)], ["Dune", "Emma", "Oz"]
+        )
+
+    def test_ratings_on_some_lines_do_not_hide_the_others(self) -> None:
+        content = "Dune \u2b50\u2b50\nEmma\nOz"
+        self.assertEqual(
+            [title for title, _ in _statuses(content)], ["Dune", "Emma", "Oz"]
+        )
+
+    def test_chatter_markers_do_not_call_the_model(self) -> None:
+        reader, chat = _reader()
+        content = "<:a:1> - Finished\n<:a:1> Dune\n<:a:1> Emma\nA remark <:giggle:2>\n"
+        asyncio.run(reader.read(content))
         chat.complete_json.assert_not_called()
 
 
-class ModelRequestTests(unittest.TestCase):
-    def test_lists_get_a_longer_limit_and_no_thinking(self) -> None:
+class SectionAndRatingTests(unittest.TestCase):
+    def test_a_rated_book_has_been_read(self) -> None:
+        content = "\u2b50 Dune\nEmma \u2b50\u2b50\nOz <:star_full:1>\nHobbit"
+        self.assertEqual(
+            [status for _, status in _statuses(content)],
+            ["tbr", "read", "read", "tbr"],
+        )
+
+    def test_a_rating_never_overrides_reading_or_dnf(self) -> None:
+        content = (
+            ":a: - Currently Reading\n:b: - DNF\n"
+            ":a: Dune \u2b50\u2b50\n:b: Emma \u2b50"
+        )
+        self.assertEqual(
+            [status for _, status in _statuses(content)], ["reading", "dnf"]
+        )
+
+    def test_stars_are_never_put_to_the_model(self) -> None:
+        reader, chat = _reader()
+        asyncio.run(reader.read(":a: Dune <:sGoldStar:1> \u2b50\n:a: Emma"))
+        digest = chat.complete_json.await_args.args[1]
+        self.assertIn("MARKER :a:", digest)
+        self.assertNotIn("MARKER :sGoldStar:", digest)
+        self.assertNotIn("MARKER \u2b50", digest)
+
+    def test_status_labels_and_reads_headings_open_sections(self) -> None:
+        content = (
+            "Want to read:\n- Dune\n- Emma\nStarted:\n- Oz\n\n"
+            "__Current Reads__\n:a: Hobbit\n:a: Ulysses"
+        )
+        self.assertEqual(
+            _statuses(content),
+            [
+                ("Dune", "tbr"),
+                ("Emma", "tbr"),
+                ("Oz", "reading"),
+                ("Hobbit", "reading"),
+                ("Ulysses", "reading"),
+            ],
+        )
+
+    def test_a_legend_line_over_plain_titles_is_a_section(self) -> None:
+        content = (
+            "\U0001f4d7 Reading\nDune\nEmma\n\n\U0001f4d8 Finished\n\n"
+            "\U0001f4d9 Paused\nOz"
+        )
+        self.assertEqual(
+            _statuses(content),
+            [("Dune", "reading"), ("Emma", "reading"), ("Oz", "tbr")],
+        )
+
+    def test_a_legend_followed_by_marked_books_is_not_a_section(self) -> None:
+        content = ":a: - DNF\n:b: - Finished\n---\nDune\nEmma"
+        self.assertEqual(
+            [status for _, status in _statuses(content)], ["tbr", "tbr"]
+        )
+
+    def test_a_decorated_bold_title_is_not_a_book(self) -> None:
+        content = "\u2744\ufe0f __**December Reading**__ \u2744\ufe0f\n\n**TBR**\nDune\nEmma"
+        self.assertEqual(
+            [title for title, _ in _statuses(content)], ["Dune", "Emma"]
+        )
+
+    def test_a_check_mark_beats_a_tbr_guess_on_another_symbol(self) -> None:
+        reply = {"markers": {"\U0001f9d9": "tbr"}}
+        self.assertEqual(
+            _statuses("\U0001f9d9 Dune \u2705\n\U0001f9d9 Emma", reply=reply),
+            [("Dune", "read"), ("Emma", "tbr")],
+        )
+
+    def test_a_guess_never_beats_the_heading_it_sits_under(self) -> None:
+        reply = {"markers": {":sparkle:": "reading"}}
+        content = "Want to read:\n- Dune :sparkle:\n- Emma\n\nStarted:\n- Oz :sparkle:"
+        self.assertEqual(
+            [status for _, status in _statuses(content, reply=reply)],
+            ["tbr", "tbr", "reading"],
+        )
+
+    def test_a_guess_applies_where_nothing_else_speaks(self) -> None:
+        reply = {"markers": {":sparkle:": "reading"}}
+        self.assertEqual(
+            _statuses(":sparkle: Dune\n:sparkle: Emma", reply=reply),
+            [("Dune", "reading"), ("Emma", "reading")],
+        )
+
+
+class ModelFallbackTests(unittest.TestCase):
+    NO_LEGEND = "# December\n<:done:1> Dune\n<:giggle:2> Emma\n<:done:1> Oz"
+
+    def test_the_model_decodes_markers_the_wording_could_not_explain(self) -> None:
+        reply = {"markers": {":done:": "read", ":giggle:": "none"}}
+        self.assertEqual(
+            _statuses(self.NO_LEGEND, reply=reply),
+            [("Dune", "read"), ("Emma", "tbr"), ("Oz", "read")],
+        )
+
+    def test_the_model_sees_only_the_unexplained_markers(self) -> None:
+        reader, chat = _reader()
+        content = "<:a:1> - Finished\n<:a:1> Dune\n<:b:2> Emma"
+        asyncio.run(reader.read(content))
+        digest = chat.complete_json.await_args.args[1]
+        self.assertIn("MARKER :b:", digest)
+        self.assertNotIn("MARKER :a:", digest)
+        self.assertNotIn("<:", digest)
+
+    def test_a_list_the_wording_explains_never_calls_the_model(self) -> None:
+        reader, chat = _reader()
+        asyncio.run(reader.read(BELLA))
+        asyncio.run(reader.read("## Done\nDune\nEmma `TBR`"))
+        chat.complete_json.assert_not_called()
+
+    def test_the_lists_own_legend_beats_the_model(self) -> None:
+        reply = {"markers": {":a:": "dnf"}}
+        self.assertEqual(
+            _statuses(":a: - Finished\n:a: Dune", reply=reply), [("Dune", "read")]
+        )
+
+    def test_a_tag_after_a_symbol_is_its_description_not_a_marker(self) -> None:
+        reader, chat = _reader()
+        asyncio.run(reader.read(":a: - `Devoured`\n:a: Dune"))
+        digest = chat.complete_json.await_args.args[1]
+        self.assertIn("MARKER :a:", digest)
+        self.assertNotIn("MARKER `Devoured`", digest)
+
+    def test_loosely_quoted_markers_and_paused_are_understood(self) -> None:
+        reply = {"markers": {"done": {"status": "Read"}, "giggle": "paused"}}
+        self.assertEqual(
+            _statuses(self.NO_LEGEND, reply=reply),
+            [("Dune", "read"), ("Emma", "tbr"), ("Oz", "read")],
+        )
+
+    def test_a_chatbot_that_is_off_fails_only_lists_that_need_it(self) -> None:
+        reader, chat = _reader(chat_enabled=False)
+        with self.assertRaises(tbr_reader.TbrReadError):
+            asyncio.run(reader.read(self.NO_LEGEND))
+        chat.complete_json.assert_not_called()
+        self.assertTrue(asyncio.run(reader.read(BELLA)))
+
+    def test_an_unreachable_model_fails_the_list(self) -> None:
+        reader, chat = _reader()
+        chat.complete_json.side_effect = ChatUnavailableError()
+        with self.assertRaises(tbr_reader.TbrReadError) as caught:
+            asyncio.run(reader.read(self.NO_LEGEND))
+        self.assertEqual(caught.exception.key, "tbr.errors.model_unavailable")
+
+    def test_garbage_replies_are_rejected(self) -> None:
+        for reply in ("nope", "{}", '{"markers": []}', '{"markers": "x"}'):
+            reader, _ = _reader(reply)
+            with self.assertRaises(tbr_reader.TbrReadError):
+                asyncio.run(reader.read(self.NO_LEGEND))
+
+    def test_requests_get_a_longer_limit_a_repeat_penalty_and_no_thinking(self) -> None:
         chat = ChatService({"timeout_seconds": 60})
         chat._request_completion = AsyncMock(
-            return_value={"choices": [{"message": {"content": '{"books": []}'}}]}
+            return_value={"choices": [{"message": {"content": '{"markers": {}}'}}]}
         )
         reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
-        asyncio.run(reader.read("## March"))
+        asyncio.run(reader.read(self.NO_LEGEND))
         call = chat._request_completion.await_args
-        self.assertEqual(call.args[0]["reasoning_effort"], "none")
+        payload = call.args[0]
+        self.assertEqual(payload["reasoning_effort"], "none")
+        self.assertEqual(payload["options"]["repeat_penalty"], tbr_reader.REPEAT_PENALTY)
         self.assertEqual(call.kwargs["timeout"], tbr_reader.READ_TIMEOUT_SECONDS)
-
-
-class PlainLegendTests(unittest.TestCase):
-    post = (
-        "### Legend\n\U0001F33B  \u2014  `TBR`\n\U0001F36F  \u2014  `CURRENTLY READING`\n"
-        "\U0001F41D  \u2014  `FINISHED`\n\U0001F49B  \u2014  `READ & FAVORITED`\n"
-        "\U0001F34B  \u2014  `DNF`\n### Yearly goals\n100+ books"
-    )
-    listing = (
-        "## December TBR\n\U0001F41D  **La Peur** by A\n\U0001F36F  *City of Dusk*\n"
-        "\U0001F33B  **Reborn** by B"
-    )
-
-    def _read(self, content, hints=()):
-        reply = json.dumps(
-            {"books": [{"title": t_, "status": "tbr"} for t_ in
-                       ("La Peur", "City of Dusk", "Reborn")]}
-        )
-        chat = SimpleNamespace(complete_json=AsyncMock(return_value=reply))
-        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
-        books_ = asyncio.run(reader.read(content, hints))
-        return [book.status for book in books_]
-
-    def test_a_plain_legend_is_read_without_the_model(self) -> None:
-        reader = tbr_reader.TbrReader(None, None)
-        legend = asyncio.run(reader.read_legend(self.post))
-        self.assertEqual(
-            [pair["status"] for pair in legend.pairs],
-            ["tbr", "reading", "read", "read", "dnf"],
-        )
-        self.assertTrue(tbr_service.legend_intact(legend.lines, self.post))
-
-    def test_the_legend_decides_whatever_the_model_says(self) -> None:
-        hints = tbr_reader.scan_legend(self.post).pairs
-        self.assertEqual(self._read(self.listing, hints), ["read", "reading", "tbr"])
-
-    def test_the_lists_own_legend_overrides_the_older_one(self) -> None:
-        old = [{"symbol": "\U0001F41D", "status": "dnf"}]
-        content = self.listing + "\n\U0001F41D = finished\n\U0001F33B = tbr"
-        self.assertEqual(self._read(content, old)[0], "read")
-
-    def test_legend_entries_listed_as_books_are_dropped(self) -> None:
-        content = (
-            "\U0001F384 Not started\n\U0001F381 Finished\n\U0001F622 DNF\n"
-            "\U0001F381 **Dolly Parton, Songteller**\n\U0001F384 **Coraline**"
-        )
-        titles = ["Not started", "\U0001F381 Finished", "DNF", "\U0001F384",
-                  ":xmas_present:",
-                  "Dolly Parton, Songteller", "Coraline"]
-        reply = json.dumps(
-            {"books": [{"title": title, "status": "dnf"} for title in titles]}
-        )
-        chat = SimpleNamespace(complete_json=AsyncMock(return_value=reply))
-        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
-        self.assertEqual(
-            [(b.title, b.status) for b in asyncio.run(reader.read(content))],
-            [("Dolly Parton, Songteller", "read"), ("Coraline", "tbr")],
-        )
-
-    def test_books_and_notes_are_not_a_legend(self) -> None:
-        content = "\U0001F33B The Reading List\n\U0001F41D Finished 3 books\n- read\n- dnf"
-        self.assertEqual(tbr_reader.scan_legend(content).pairs, [])
-
-    def test_to_be_read_symbol_forces_tbr_over_the_models_guess(self) -> None:
-        content = (
-            ":TBR_purple: To be Read\n:Whirl: Finished\n"
-            ":TBR_purple: Beauty\n:Whirl: Making Merry"
-        )
-        reply = json.dumps(
-            {
-                "books": [
-                    {"title": "Beauty", "status": "read"},
-                    {"title": "Making Merry", "status": "read"},
-                ]
-            }
-        )
-        chat = SimpleNamespace(complete_json=AsyncMock(return_value=reply))
-        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
-        self.assertEqual(
-            [(b.title, b.status) for b in asyncio.run(reader.read(content))],
-            [("Beauty", "tbr"), ("Making Merry", "read")],
-        )
-
-
-class RatingTests(unittest.TestCase):
-    def _statuses(self, content: str, *replies, hints=()) -> list[str]:
-        reply = json.dumps(
-            {"books": [{"title": t_, "status": s} for t_, s in replies]}
-        )
-        chat = SimpleNamespace(complete_json=AsyncMock(return_value=reply))
-        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
-        return [book.status for book in asyncio.run(reader.read(content, hints))]
-
-    def test_rated_books_are_read(self) -> None:
-        content = (
-            "# my december TBR\n\U0001f3aa book 1 by author\n"
-            "\U0001f921 book 2 by james \u2b50\u2b50\u2b50\n"
-            "book 3 <:star_full:1501773717578059807>\n"
-            "book 10 \u2b50\ufe0f"
-        )
-        self.assertEqual(
-            self._statuses(
-                content,
-                ("book 1 by author", "tbr"),
-                ("book 2 by james", "reading"),
-                ("book 3", "tbr"),
-                ("book 10", "reading"),
-            ),
-            ["tbr", "read", "read", "read"],
-        )
-
-    def test_rated_dnfs_and_star_bullets_are_left_alone(self) -> None:
-        self.assertEqual(
-            self._statuses(
-                "\u2b50 Dune\n:star: Emma\nUlysses \u2b50",
-                ("Dune", "tbr"),
-                ("Emma", "reading"),
-                ("Ulysses", "dnf"),
-            ),
-            ["tbr", "reading", "dnf"],
-        )
-
-    def test_a_members_own_meaning_for_stars_wins(self) -> None:
-        hints = [{"symbol": "\u2b50", "status": "tbr"}]
-        self.assertEqual(
-            self._statuses("Dune \u2b50", ("Dune", "tbr"), hints=hints), ["tbr"]
-        )
 
 
 class ReminderTests(unittest.TestCase):
@@ -817,63 +1117,38 @@ class TrackingEmojiTests(unittest.TestCase):
 class LegendTests(unittest.TestCase):
     post = "## March\nKey: V = read\nX = dnf\n- Dune V"
 
-    @staticmethod
-    def _reply(*pairs) -> str:
-        return json.dumps(
-            {"legend": [{"symbol": s, "status": status} for s, status in pairs]}
-        )
+    LEGEND_POST = (
+        "I like fantasy :a: \u2014 not a legend\n"
+        "<:tbr:1>  To be Read\n<:done:2>  Finished\n<:dnf:3>  DNF\n"
+        "My favourites: <:fav:4>\n<:audio:5>  Audiobook"
+    )
 
-    def test_keeps_pairs_the_post_explains_and_their_lines(self) -> None:
-        legend = tbr_reader.parse_legend(
-            self._reply(("V", "Read"), ("X", "dnf"), ("?", "tbr")), self.post
-        )
-        self.assertEqual([pair["symbol"] for pair in legend.pairs], ["V", "X"])
-        self.assertEqual(legend.lines, ["Key: V = read", "X = dnf"])
-
-    def test_accepts_symbol_to_meaning_replies(self) -> None:
-        post = ":a: Not Started\n:b: Currently Reading\n:c: Finished\n:d: DNF"
-        meanings = ("Not Started", "Currently Reading", "Finished", "DNF")
-        reply = json.dumps(
-            {"legend": [{s: m} for s, m in zip((":a:", ":b:", ":c:", ":d:"), meanings)]}
-        )
-        self.assertEqual(
-            [p["status"] for p in tbr_reader.parse_legend(reply, post).pairs],
-            ["tbr", "reading", "read", "dnf"],
-        )
-
-    def test_one_line_legends_keep_each_entry_apart(self) -> None:
-        post = "legend: V read | X dnf | o in progress"
-        legend = tbr_reader.parse_legend(
-            self._reply(("V", "read"), ("X", "read"), ("X", "dnf"), ("o", "reading")),
-            post,
-        )
+    def test_keeps_the_symbols_the_post_explains_and_their_lines(self) -> None:
+        legend = _reader()[0].read_legend(self.LEGEND_POST)
         self.assertEqual(
             [(p["symbol"], p["status"]) for p in legend.pairs],
-            [("V", "read"), ("X", "dnf"), ("o", "reading")],
+            [(":tbr:", "tbr"), (":done:", "read"), (":dnf:", "dnf")],
+        )
+        self.assertEqual(
+            legend.lines, [":tbr:  To be Read", ":done:  Finished", ":dnf:  DNF"]
+        )
+
+    def test_one_status_is_not_a_legend(self) -> None:
+        self.assertEqual(
+            _reader()[0].read_legend("<:a:1> DNF\n<:b:2> Audiobook"),
+            tbr_reader.Legend([], []),
         )
 
     def test_a_title_is_not_a_legend(self) -> None:
-        legend = tbr_reader.parse_legend(
-            self._reply(("*", "reading"), ("~", "reading")), "* ~ December Reading ~ *"
+        self.assertEqual(
+            _reader()[0].read_legend("* ~ December Reading ~ *"),
+            tbr_reader.Legend([], []),
         )
-        self.assertEqual(legend.pairs, [])
 
-    def test_invented_legends_are_dropped(self) -> None:
-        post = (
-            ":snow: December TBR\n- Dune \u2705\n- Emma \u2705\n"
-            "**DNFs**\n:y_green: Not Started"
+    def test_a_post_without_a_legend_has_none(self) -> None:
+        self.assertEqual(
+            _reader()[0].read_legend("Just words"), tbr_reader.Legend([], [])
         )
-        for pairs in (
-            [("\u2705", "read"), ("-", "dnf")],
-            [(":snow:", "tbr"), ("DNFs", "dnf")],
-            [(":y_green:", "reading"), (":snow:", "tbr")],
-        ):
-            legend = tbr_reader.parse_legend(self._reply(*pairs), post)
-            self.assertEqual(legend, tbr_reader.Legend([], []), pairs)
-
-    def test_decorative_lines_are_hidden_from_the_model(self) -> None:
-        content = "<a:spin:1> <:flower:2>\n\n-\n- 1984 <:ok:3>"
-        self.assertEqual(tbr_reader.model_view(content), "\n- 1984 :ok:")
 
     def test_only_changed_legend_lines_call_for_a_new_reading(self) -> None:
         lines = ["Key: V = read", "X = dnf"]
@@ -883,31 +1158,12 @@ class LegendTests(unittest.TestCase):
         )
         self.assertFalse(tbr_service.legend_intact([], self.post))
 
-    def test_emoji_ids_are_hidden_from_the_model(self) -> None:
-        chat = SimpleNamespace(complete_json=AsyncMock(return_value='{"books": []}'))
-        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
-        asyncio.run(
-            reader.read(
-                "<:check_green:146> Dune <a:spin:99>",
-                [{"symbol": "<:tbr:5>", "status": "tbr"}],
-            )
-        )
-        prompt, content = chat.complete_json.await_args.args
-        self.assertEqual(content, ":check_green: Dune :spin:")
-        self.assertIn(":tbr: = tbr", prompt)
+    def test_legend_lines_are_matched_against_shortened_emoji(self) -> None:
         self.assertTrue(
             tbr_service.legend_intact([":ok: = read"], "<:ok:12> = read")
         )
 
-    def test_hints_reach_the_model(self) -> None:
-        chat = SimpleNamespace(complete_json=AsyncMock(return_value='{"books": []}'))
-        reader = tbr_reader.TbrReader(chat, SimpleNamespace(chat_enabled=True))
-        asyncio.run(reader.read("list", [{"symbol": "V", "status": "read"}]))
-        self.assertIn("V = read", chat.complete_json.await_args.args[0])
-        asyncio.run(reader.read("list"))
-        self.assertNotIn("Older notes", chat.complete_json.await_args.args[0])
-
-    def _hints(self, saved, *, answer=None):
+    def _hints(self, saved):
         pairs = [{"symbol": "V", "status": "read"}]
         service = SimpleNamespace(
             legend=AsyncMock(return_value=saved),
@@ -915,10 +1171,7 @@ class LegendTests(unittest.TestCase):
             keep_legend=AsyncMock(),
         )
         reader = SimpleNamespace(
-            read_legend=AsyncMock(
-                side_effect=answer,
-                return_value=tbr_reader.Legend(pairs, []),
-            )
+            read_legend=Mock(return_value=tbr_reader.Legend(pairs, []))
         )
         thread = SimpleNamespace(
             id=7,
@@ -940,13 +1193,6 @@ class LegendTests(unittest.TestCase):
             self.assertEqual(hints[0]["symbol"], "V")
             thread.fetch_message.assert_awaited_once_with(7)
             service.save_legend.assert_awaited_once()
-
-    def test_a_garbled_answer_keeps_the_old_hints(self) -> None:
-        saved = SimpleNamespace(stale=True, thread_id=7, pairs=[{"symbol": "o"}])
-        error = tbr_reader.TbrReadError("tbr.errors.unreadable_reply")
-        hints, _, service = self._hints(saved, answer=error)
-        self.assertEqual(hints, ({"symbol": "o"},))
-        service.save_legend.assert_not_awaited()
 
 
 class RosterUpkeepTests(unittest.TestCase):

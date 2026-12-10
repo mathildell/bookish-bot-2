@@ -789,7 +789,7 @@ PREVIEWS = {
 @app_commands.describe(
     message=t("tbr.dryrun.param_message"),
     month=t("tbr.planning.param_month"),
-    member=t("tbr.dryrun.param_member"),
+    user=t("tbr.dryrun.param_user"),
 )
 @app_commands.choices(
     message=[
@@ -801,11 +801,11 @@ async def dryrun(
     interaction: discord.Interaction,
     message: str = "results",
     month: str | None = None,
-    member: discord.Member | None = None,
+    user: discord.Member | None = None,
 ) -> None:
     if not await require_admin(interaction):
         return
-    if member is not None and message != "results":
+    if user is not None and message != "results":
         await _reply(interaction, "tbr.dryrun.member_results_only")
         return
     target_month = await _month_argument(interaction, month)
@@ -813,4 +813,4 @@ async def dryrun(
         return
     # Ephemeral followups only: a dry run must not show anything to members.
     await interaction.response.defer(ephemeral=True, thinking=True)
-    await PREVIEWS[message](interaction, target_month, member)
+    await PREVIEWS[message](interaction, target_month, user)

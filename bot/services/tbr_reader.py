@@ -1,15 +1,21 @@
-"""Turns a free-form TBR list into books and statuses with the utility model.
+"""Counts the books of a free-form TBR list.
 
-Members use their own emojis and layouts, so the model infers what they mean;
-it only extracts, and scoring stays in code.
+Members use their own layouts and emojis, so a list is read through its legend:
+lines pairing a symbol with status words ("FINISHED", "to be read"), `tags`
+and headings are turned into statuses with a small dictionary of wording, and
+every other line takes the status of the marker it carries. Only markers that
+way of reading cannot explain (a ":done:" emoji, a lone check mark) are put to
+the utility model, which judges them by name and example lines; whatever stays
+unexplained means nothing.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 
 from ..texts import t
 from .chat import ChatError, ChatService
@@ -17,60 +23,96 @@ from .settings import BotSettingsService
 from .tbr import (
     STATUS_DNF,
     STATUS_READ,
+    STATUS_READING,
     STATUS_TBR,
-    STATUSES,
     Book,
     shorten_emojis,
 )
 
-REPLY_MAX_TOKENS = 2000
+REPLY_MAX_TOKENS = 1000
 # Long lists take minutes on a CPU-only server, and nobody is waiting on them.
 READ_TIMEOUT_SECONDS = 300
-LEGEND_MAX_TOKENS = 600
+# Small models can fall into loops at temperature 0.
+REPEAT_PENALTY = 1.1
+EXAMPLES_PER_MARKER = 2
+EXAMPLE_LENGTH = 70
+OPENING_LINES = 12
 LEGEND_MAX_PAIRS = 20
 LEGEND_SYMBOL_LENGTH = 40
-# Headings, bullets and numbering are layout, never a reader's symbol.
-_MARKDOWN_MARKER_RE = re.compile(r"#{1,3}|-#|[-*+>•]|\d+[.)]")
-# A legend tells states apart; one lone state is more likely a title.
+# A legend tells states apart; one lone state is more likely a stray label.
 LEGEND_MIN_STATUSES = 2
-# What separates the entries of a legend written on one line.
-_ENTRY_SPLIT_RE = re.compile(r"[|;,\u2022\u00b7]| / ")
-_EMOJI_NAME_RE = re.compile(r":\w+:")
-_NEGATED_RE = re.compile(
-    r"\b(?:(?:did not|didn't|not) finish(?:ed)?|not (?:yet )?(?:read|started)"
-    r"|to (?:be )?read|unread)\b"
-)
-_STATUS_WORDS = {
-    "read": re.compile(r"\b(?:read|finished|done|completed?)\b"),
-    "dnf": re.compile(
-        r"\b(?:dnf(?:s|ed|'d)?|did not finish|didn't finish|abandon\w*"
-        r"|gave up|dropped)\b"
+
+# What each status is called in legends, tags and headings. The longest phrase
+# found wins and its words are used up, so "to be read" is not "read".
+STATUS_WORDS = {
+    STATUS_READ: (
+        "finished",
+        "finished reading",
+        "read",
+        "done",
+        "completed",
+        "complete",
+        "read & favorited",
+        "favorited",
+        "favourited",
+        "loved",
+        "check",
+        "checked",
+        "checkmark",
     ),
-    "reading": re.compile(r"\b(?:reading|current\w*|in progress|started)\b"),
-    "tbr": re.compile(r"\b(?:tbr|not (?:yet )?(?:read|started)|to (?:be )?read|unread)\b"),
+    STATUS_DNF: (
+        "dnf",
+        "did not finish",
+        "didn't finish",
+        "abandoned",
+        "gave up",
+        "dropped",
+        "quit",
+    ),
+    STATUS_READING: (
+        "currently reading",
+        "reading",
+        "in progress",
+        "current",
+        "currently",
+        "ongoing",
+        "started",
+    ),
+    STATUS_TBR: (
+        "tbr",
+        "to be read",
+        "to read",
+        "not started",
+        "unread",
+        "planned",
+        "upcoming",
+        "want to read",
+        "paused",
+        "on hold",
+    ),
 }
-
-
-# A symbol, then what it means, as in "<emoji> - `FINISHED`".
-_DEFINITION_RE = re.compile(
-    r"\s*(?P<symbol>:\w+:|[^\w\s`*~#<>:|=\-\u2013\u2014]+)\s*[=:\-\u2013\u2014]*\s*"
-    r"(?P<label>[^\d<>]+)"
+_PHRASES = sorted(
+    ((phrase, status) for status, words in STATUS_WORDS.items() for phrase in words),
+    key=lambda item: -len(item[0]),
 )
-# A label made of anything else is more likely a book title or a note.
-_LABEL_WORDS = frozenset(
-    "read reads reading finished finish done complete completed dnf dnfs dnfed"
-    " did didn't not abandoned gave up dropped current currently in progress"
-    " started tbr yet to be unread and new favorite favorited favourite favourited"
-    " loved book books".split()
+_FILLER = frozenset(
+    {"and", "&", "the", "a", "my", "reads", "books", "list", "-", "\u2014", "\u2013", "="}
 )
-LABEL_MAX_WORDS = 5
-_VARIATION_SELECTOR = "\ufe0f"
 
-
-# Star emojis, as characters or as shortened custom emoji names.
-_STAR_RE = re.compile(
-    "[\u2b50\u2605\U0001f31f]|:\\d*star(?:s?\\d*|_?full|_?half):", re.IGNORECASE
-)
+_EMOJI_NAME_RE = re.compile(r":\w+:")
+_TAG_RE = re.compile(r"`([^`]+)`")
+_RATIO_RE = re.compile(r"\d+\s*/\s*\d+")
+_BULLET_RE = re.compile(r"^\s*(?:>\s*)*(?:[-*+•]+|\d+[.)])\s+")
+# What separates the entries of a legend written on one line.
+_ENTRY_SPLIT_RE = re.compile(r"\s*(?:\||;|,|•|·| / )\s*")
+_VARIATION_SELECTOR = "️"
+# A line struck through from start to end means the book was dropped.
+_STRIKE = "~~"
+_STRUCK_RE = re.compile(r"~~.+?~~")
+_CHECKMARKS = frozenset("\u2705\u2714\u2713\u2611")
+# Star ratings, as characters or as custom emoji named after a star.
+_STAR_RE = re.compile("[\u2b50\u2605\U0001f31f]|:\\w*star\\w*:", re.IGNORECASE)
+_EMOJI_START_RE = re.compile(r"(?:>\s*)*(?::\w+:|[^\w\s])")
 
 
 class TbrReadError(Exception):
@@ -89,185 +131,235 @@ class Legend:
     lines: list[str]
 
 
-def _reply_list(reply: str, key: str) -> list:
-    start, end = reply.find("{"), reply.rfind("}")
-    try:
-        data = json.loads(reply[start : end + 1]) if 0 <= start < end else None
-    except ValueError:
-        data = None
-    if not isinstance(data, dict) or not isinstance(data.get(key), list):
-        raise TbrReadError("tbr.errors.unreadable_reply")
-    return data[key]
+@dataclass
+class Key:
+    """What the markers and headings of a list mean."""
+
+    markers: dict[str, str] = field(default_factory=dict)
+    headings: dict[str, str] = field(default_factory=dict)
+    legend_lines: set[str] = field(default_factory=set)
+    # A legend entry written like a section header, with its status.
+    legend_sections: dict[str, str] = field(default_factory=dict)
+    # What the model made of markers the wording left open: the weakest evidence.
+    guessed: dict[str, str] = field(default_factory=dict)
 
 
-def model_view(content: str) -> str:
-    """A post as the model should see it.
-
-    Emoji ids are shortened and purely decorative lines dropped, as the model
-    otherwise lists rows of emojis as books.
-    """
-    return "\n".join(
-        line
-        for line in shorten_emojis(content).splitlines()
-        if not line.strip()
-        or any(char.isalnum() for char in _EMOJI_NAME_RE.sub("", line))
+def _is_symbol(char: str) -> bool:
+    return (
+        char != _VARIATION_SELECTOR
+        and ord(char) > 0x2000
+        and unicodedata.category(char) in ("So", "Sk")
     )
 
 
-def _explains(line: str, symbol: str, status: str) -> bool:
-    """Whether ``line`` puts ``symbol`` next to words meaning ``status``."""
-    return any(
-        symbol in entry and _means(entry.replace(symbol, " ", 1), status)
-        for entry in _ENTRY_SPLIT_RE.split(line)
-    )
+def _marker_key(marker: str) -> str:
+    """A marker without colons, backticks or case."""
+    return re.sub(r"[\s:`]", "", marker).casefold()
 
 
-def _means(text: str, status: str) -> bool:
-    words = _EMOJI_NAME_RE.sub(" ", text).lower()
-    if status in ("read", "reading"):
-        words = _NEGATED_RE.sub(" ", words)
-    return bool(_STATUS_WORDS[status].search(words))
-
-
-def _legend_item(item: dict) -> tuple[str, str]:
-    """A symbol and its status from one reply item.
-
-    Models sometimes answer ``{symbol: meaning}`` instead.
-    """
-    if "symbol" in item or len(item) != 1:
-        symbol = str(item.get("symbol") or "").strip()
-        return symbol, str(item.get("status") or "").strip().lower()
-    [(symbol, meaning)] = item.items()
-    status = next(
-        (status for status in _STATUS_WORDS if _means(str(meaning), status)), ""
-    )
-    return str(symbol).strip(), status
-
-
-def parse_legend(reply: str, content: str) -> Legend:
-    """The legend in a model reply, keeping only what the post really says.
-
-    Small models invent legends for posts that have none.
-    """
-    items = _reply_list(reply, "legend")
-    pairs: list[dict] = []
-    lines: list[str] = []
-    for item in items[:LEGEND_MAX_PAIRS]:
-        if not isinstance(item, dict):
-            continue
-        symbol, status = _legend_item(item)
-        symbol = symbol[:LEGEND_SYMBOL_LENGTH]
-        if (
-            not symbol
-            or _MARKDOWN_MARKER_RE.fullmatch(symbol)
-            or status not in STATUSES
-        ):
-            continue
-        found = next(
-            (
-                line.strip()
-                for line in content.splitlines()
-                if _explains(line, symbol, status)
-            ),
-            None,
-        )
-        if found is None:
-            continue
-        pairs.append({"symbol": symbol, "status": status})
-        if found not in lines:
-            lines.append(found)
-    if len({pair["status"] for pair in pairs}) < LEGEND_MIN_STATUSES:
-        return Legend([], [])
-    return Legend(pairs, lines)
-
-
-def _is_symbol(symbol: str) -> bool:
-    """Whether ``symbol`` is an emoji, which code can safely look for in lines."""
-    return bool(_EMOJI_NAME_RE.fullmatch(symbol)) or (
-        bool(symbol) and not symbol.isascii() and symbol != "\u2022"
-    )
-
-
-@dataclass(frozen=True)
-class _Definition:
-    """One "symbol means status" entry of a plainly written legend."""
-
-    symbol: str
-    status: str
-    label: str
-    entry: str
-    line: str
-
-
-def _definitions(content: str) -> list[_Definition]:
-    found = []
-    for line in content.splitlines():
-        for entry in _ENTRY_SPLIT_RE.split(line):
-            match = _DEFINITION_RE.fullmatch(entry)
-            if match is None or not _is_symbol(match["symbol"]):
-                continue
-            label = re.sub(r"[`*_~]", "", match["label"]).lower()
-            words = re.findall(r"[a-z']+", label)
-            if not 0 < len(words) <= LABEL_MAX_WORDS or set(words) - _LABEL_WORDS:
-                continue
-            statuses = [status for status in _STATUS_WORDS if _means(label, status)]
-            if len(statuses) != 1:
-                continue
-            found.append(
-                _Definition(match["symbol"], statuses[0], label, entry, line.strip())
-            )
-    return found
-
-
-def scan_legend(content: str) -> Legend:
-    """A legend written plainly as symbols and status words, found without a model."""
-    definitions = _definitions(content)
-    found = {item.symbol: item.status for item in definitions}
-    if len(set(found.values())) < LEGEND_MIN_STATUSES:
-        return Legend([], [])
-    pairs = [{"symbol": symbol, "status": status} for symbol, status in found.items()]
-    return Legend(
-        pairs[:LEGEND_MAX_PAIRS], list(dict.fromkeys(i.line for i in definitions))
-    )
-
-
-def drop_definitions(books: Sequence[Book], content: str) -> list[Book]:
-    """Remove legend entries and status headings that were listed as books.
-
-    Models name them by their words, their emoji or both.
-    """
-    keys = {
-        _title_key(text)
-        for item in _definitions(content)
-        for text in (item.label, item.entry, item.symbol)
-    }
-    return [
-        book
-        for book in books
-        if _title_key(book.title) not in keys
-        and not _EMOJI_NAME_RE.fullmatch(book.title.strip())
-    ]
-
-
-def parse_books(reply: str) -> list[Book]:
-    """The books in a model reply; unknown statuses count as untouched."""
-    items = _reply_list(reply, "books")
-    books = []
-    for item in items:
-        if not isinstance(item, dict):
-            raise TbrReadError("tbr.errors.unreadable_reply")
-        status = str(item.get("status") or "").strip().lower()
-        books.append(
-            Book(
-                title=str(item.get("title") or "").strip(),
-                status=status if status in STATUSES else STATUS_TBR,
-            )
-        )
-    return books
-
-
-def _title_key(text: str) -> str:
+def _text_key(text: str) -> str:
     return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def markers_of(line: str) -> list[str]:
+    """Every marker on a line, in order: emoji, symbols, `tags` and strike-through."""
+    line = shorten_emojis(line)
+    found = [(m.start(), m[0]) for m in _EMOJI_NAME_RE.finditer(line)]
+    found += [(i, char) for i, char in enumerate(line) if _is_symbol(char)]
+    found += [(m.start(), f"`{m[1]}`") for m in _TAG_RE.finditer(line)]
+    if _STRIKE in line:
+        found.append((line.index(_STRIKE), _STRIKE))
+    return [marker for _, marker in sorted(found)]
+
+
+def _without_markers(line: str) -> str:
+    line = _TAG_RE.sub(" ", _EMOJI_NAME_RE.sub(" ", shorten_emojis(line)))
+    return "".join(
+        char
+        for char in line
+        if not _is_symbol(char) and char not in (_VARIATION_SELECTOR, "\u200d")
+    )
+
+
+def is_heading(line: str) -> bool:
+    """A markdown heading, a line of nothing but bold text, or a status label
+    such as ``Want to read:``, emoji aside."""
+    text = _without_markers(line).strip()
+    return bool(
+        re.match(r"#{1,6}\s", text)
+        or re.fullmatch(r"[*_]{2,}[^*_]+[*_]{2,}\s*:?", text)
+        or re.fullmatch(r"\*\*[^*]+:\*\*", text)
+        or (text.endswith(":") and status_of(text.rstrip(": ")) is not None)
+    )
+
+
+def _title_of(line: str) -> str:
+    text = _BULLET_RE.sub("", _without_markers(line))
+    return re.sub(r"[*_~|>`]+", "", text).strip(" -:—")
+
+
+def status_of(wording: str) -> str | None:
+    """The status some wording stands for, or ``None`` if any word is unknown."""
+    rest = " " + re.sub(r"[`*_~|:()\[\]]", " ", wording.casefold()) + " "
+    rest = re.sub(r"\s+", " ", rest)
+    found = set()
+    for phrase, status in _PHRASES:
+        needle = f" {phrase} "
+        while needle in rest:
+            found.add(status)
+            rest = rest.replace(needle, " ", 1)
+    if any(word not in _FILLER for word in rest.split()):
+        return None
+    return found.pop() if len(found) == 1 else None
+
+
+def legend_entries(content: str) -> tuple[dict[str, str], list[str], dict[str, str]]:
+    """The symbols a post explains, the lines explaining them, and the status
+    of each line holding a single entry.
+
+    A legend entry is a line (or one entry of a one-line legend) holding a
+    single symbol and nothing but status wording.
+    """
+    pairs: dict[str, str] = {}
+    lines: list[str] = []
+    sections: dict[str, str] = {}
+    for raw in shorten_emojis(content).splitlines():
+        line = raw.strip()
+        if not line or is_heading(line):
+            continue
+        found = []
+        for entry in _ENTRY_SPLIT_RE.split(line):
+            markers = markers_of(entry)
+            symbols = [m for m in markers if m != _STRIKE and not m.startswith("`")]
+            words = " ".join(
+                [re.sub(r"[*_>-]", " ", _without_markers(entry))]
+                + [m.strip("`") for m in markers if m.startswith("`")]
+            ).strip(" -:\u2014=")
+            status = status_of(words) if len(symbols) == 1 and words else None
+            if status is not None:
+                pairs[symbols[0]] = status
+                found.append(status)
+        if found:
+            if line not in lines:
+                lines.append(line)
+            if len(found) == 1:
+                sections[_text_key(_without_markers(line))] = found[0]
+    return pairs, lines, sections
+
+
+def read_key(content: str, hints: Sequence[dict] = ()) -> Key:
+    """What a list's markers and headings mean.
+
+    Its own legend, `tags` and headings come first, then the member's saved legend.
+    """
+    pairs, lines, sections = legend_entries(content)
+    key = Key(
+        markers={_marker_key(symbol): status for symbol, status in pairs.items()},
+        legend_lines={_text_key(_without_markers(line)) for line in lines},
+        legend_sections=sections,
+    )
+    for raw in shorten_emojis(content).splitlines():
+        if is_heading(raw):
+            status = status_of(_title_of(raw).lstrip("# "))
+            if status is not None:
+                key.headings[_text_key(_without_markers(raw))] = status
+            continue
+        for tag in _TAG_RE.findall(raw):
+            status = status_of(tag)
+            if status is not None:
+                key.markers.setdefault(_marker_key(f"`{tag}`"), status)
+    for pair in hints:
+        key.markers.setdefault(_marker_key(str(pair["symbol"])), pair["status"])
+    return key
+
+
+def _is_candidate(line: str, title: str, key: Key) -> bool:
+    return not (
+        not any(char.isalnum() for char in title)
+        or line.startswith(("-#", "http"))
+        or _text_key(_without_markers(line)) in key.legend_lines
+        or title.endswith(".")
+        or _RATIO_RE.search(title)
+    )
+
+
+def _starts_marked(line: str) -> bool:
+    """Whether a list line starts with an emoji, symbol or bullet, as list lines do.
+
+    A star is a bullet or a rating, not a sign that the line belongs to a list.
+    """
+    if _STAR_RE.match(re.sub(r"^[\s>]+", "", line)):
+        return False
+    return bool(_BULLET_RE.match(line)) or bool(
+        _EMOJI_START_RE.match(line.replace(_VARIATION_SELECTOR, ""))
+        and not re.match(r"[\s>]*[*_~|`(\[\"']", line)
+    )
+
+
+def _opens_section(lines: Sequence[str], index: int, key: Key) -> bool:
+    """Whether a legend entry is followed by plain book lines, as in
+    ``EMOJI Reading`` above the titles being read."""
+    following = lines[index + 1] if index + 1 < len(lines) else ""
+    return bool(
+        following
+        and not is_heading(following)
+        and not _starts_marked(following)
+        and _is_candidate(following, _title_of(following), key)
+    )
+
+
+@dataclass
+class _BookLine:
+    line: str
+    title: str
+    section: str | None
+
+
+def book_lines(content: str, key: Key) -> list[_BookLine]:
+    """The lines of ``content`` that list a book, chatter removed.
+
+    Lines are grouped into blocks (runs between blank lines and headings). A
+    plain line among lines that start with a symbol or bullet is a caption or
+    remark, and so is a lone plain paragraph standing apart from the lists.
+    """
+    blocks: list[tuple[bool, list[_BookLine]]] = []
+    current: list[_BookLine] | None = None
+    section: str | None = None
+    fresh = False
+    lines = [raw.strip() for raw in shorten_emojis(content).splitlines()]
+    for index, line in enumerate(lines):
+        if is_heading(line):
+            section = key.headings.get(_text_key(_without_markers(line)))
+            current, fresh = None, True
+            continue
+        if not line:
+            current = None
+            continue
+        line_key = _text_key(_without_markers(line))
+        if line_key in key.legend_sections and _opens_section(lines, index, key):
+            section = key.legend_sections[line_key]
+            current, fresh = None, True
+            continue
+        title = _title_of(line)
+        if not _is_candidate(line, title, key):
+            continue
+        if current is None:
+            current = []
+            blocks.append((fresh, current))
+            fresh = False
+        current.append(_BookLine(line, title, section))
+    has_list = any(
+        len(lines) > 1 or any(_starts_marked(item.line) for item in lines)
+        for _, lines in blocks
+    )
+    kept = []
+    for after_heading, lines in blocks:
+        marked = [item for item in lines if _starts_marked(item.line)]
+        if marked:
+            kept += marked
+        elif len(lines) > 1 or after_heading or not has_list:
+            kept += lines
+    return kept
 
 
 def _is_rated(line: str) -> bool:
@@ -277,63 +369,154 @@ def _is_rated(line: str) -> bool:
     return start is not None and bool(_STAR_RE.search(line, start))
 
 
-def _with_lines(
-    books: Sequence[Book], content: str
-) -> list[tuple[Book, str | None]]:
-    """Each book with the line that lists it, if one can be found."""
-    legend = {item.line for item in _definitions(content)}
-    lines = ["" if line.strip() in legend else line for line in content.splitlines()]
-    paired = []
-    for book in books:
-        key = _title_key(book.title)
-        index = next(
-            (i for i, line in enumerate(lines) if key and key in _title_key(line)),
-            None,
+def face_value(marker: str) -> str | None:
+    """What a marker plainly says by itself: a check mark, or a name like ``:read:``."""
+    if marker in _CHECKMARKS:
+        return STATUS_READ
+    if not _EMOJI_NAME_RE.fullmatch(marker):
+        return None
+    name = re.sub(r"([a-z])([A-Z])", r"\1 \2", marker.strip(":"))
+    return status_of(re.sub(r"[_\d]+", " ", name))
+
+
+def _fully_struck(line: str) -> bool:
+    """Whether every word of the line, emoji aside, is struck through."""
+    text = _BULLET_RE.sub("", _without_markers(line))
+    struck = _STRUCK_RE.findall(text)
+    outside = _STRUCK_RE.sub(" ", text)
+    return (
+        any(char.isalnum() for item in struck for char in item)
+        and not any(char.isalnum() for char in outside)
+    )
+
+
+def _marked_status(line: str, meanings: dict[str, str]) -> str | None:
+    """The status the markers of a line give it, a started or finished one first."""
+    found = [
+        meanings[_marker_key(marker)]
+        for marker in markers_of(line)
+        if marker != _STRIKE and _marker_key(marker) in meanings
+    ]
+    return next((s for s in found if s != STATUS_TBR), STATUS_TBR if found else None)
+
+
+def count_books(content: str, key: Key) -> list[Book]:
+    """Every book of ``content`` with the status its markers or section give.
+
+    A line struck through from start to end is dropped, and a rated book that
+    nothing else marks has been read.
+    """
+    books = []
+    for item in book_lines(content, key):
+        if _fully_struck(item.line):
+            status = STATUS_DNF
+        else:
+            status = _marked_status(item.line, key.markers)
+            if status is None:
+                status = item.section
+            if status is None:
+                status = _marked_status(item.line, key.guessed)
+            status = status or STATUS_TBR
+            if status == STATUS_TBR and _is_rated(item.line):
+                status = STATUS_READ
+        books.append(Book(item.title, status))
+    return books
+
+
+@dataclass
+class _Use:
+    """How one marker is placed on the lines of a post."""
+
+    lead: int = 0
+    trail: int = 0
+    mid: int = 0
+    examples: list[str] = field(default_factory=list)
+
+
+def _described_by(line: str) -> set[str]:
+    """The `tag` a symbol is followed by, as in ``EMOJI - `Devoured```.
+
+    It describes the symbol rather than marking the line.
+    """
+    markers = markers_of(line)
+    if len(markers) < 2 or markers[0].startswith("`") or not markers[1].startswith("`"):
+        return set()
+    between = line[line.find(markers[0]) + len(markers[0]) : line.find(markers[1])]
+    return set() if any(char.isalnum() for char in between) else {markers[1]}
+
+
+def unexplained_markers(content: str, key: Key) -> dict[str, _Use]:
+    """The markers on book lines that the legend, tags and headings left open."""
+    uses: dict[str, _Use] = {}
+    for item in book_lines(content, key):
+        line = item.line
+        described = _described_by(line)
+        for marker in dict.fromkeys(markers_of(line)):
+            if marker == _STRIKE or marker in described or _STAR_RE.fullmatch(marker):
+                continue
+            if _marker_key(marker) in key.markers:
+                continue
+            use = uses.setdefault(marker, _Use())
+            at = line.find(marker)
+            before = _title_of(line[:at]) if at >= 0 else ""
+            after = _title_of(line[at + len(marker) :]) if at >= 0 else ""
+            if not before:
+                use.lead += 1
+            elif not after:
+                use.trail += 1
+            else:
+                use.mid += 1
+            if len(use.examples) < EXAMPLES_PER_MARKER:
+                use.examples.append(line[:EXAMPLE_LENGTH])
+    return uses
+
+
+def _named(marker: str) -> str:
+    """A symbol with its Unicode name, so the model does not guess from looks."""
+    name = unicodedata.name(marker, "") if len(marker) == 1 else ""
+    return f"{marker} ({name})" if name else marker
+
+
+def digest(content: str, uses: dict[str, _Use]) -> str:
+    """What the model sees: the opening lines and the markers to decode."""
+    lines = shorten_emojis(content).splitlines()
+    opening = [line.strip() for line in lines if line.strip()][:OPENING_LINES]
+    markers = [
+        t(
+            "tbr.reader.digest.marker",
+            marker=_named(marker),
+            lead=use.lead,
+            trail=use.trail,
+            mid=use.mid,
+            examples=" ; ".join(f"\u00ab{example}\u00bb" for example in use.examples),
         )
-        line = None
-        if index is not None:
-            line, lines[index] = lines[index], ""
-        paired.append((book, line))
-    return paired
+        for marker, use in uses.items()
+    ]
+    return "\n\n".join(
+        [
+            t("tbr.reader.digest.opening", lines="\n".join(opening)),
+            t("tbr.reader.digest.markers", lines="\n".join(markers)),
+        ]
+    )
 
 
-def apply_legend(
-    books: Sequence[Book], content: str, pairs: Sequence[dict]
-) -> list[Book]:
-    """Give each book the status of the legend symbol on its line.
-
-    Lines with no symbol, or with symbols that disagree, keep the model's answer.
-    """
-    legend = {
-        shorten_emojis(pair["symbol"]).replace(_VARIATION_SELECTOR, ""): pair["status"]
-        for pair in pairs
-    }
-    marked = []
-    for book, line in _with_lines(books, content):
-        text = (line or "").replace(_VARIATION_SELECTOR, "")
-        statuses = {
-            status
-            for symbol, status in legend.items()
-            if _is_symbol(symbol) and symbol in text
-        }
-        if len(statuses) == 1:
-            book = replace(book, status=statuses.pop())
-        marked.append(book)
-    return marked
-
-
-def apply_ratings(books: Sequence[Book], content: str) -> list[Book]:
-    """Count star-rated books as read, whatever the model made of them.
-
-    Only a finished book gets a rating, yet small models often call rated
-    books unfinished. A DNF may be rated too and stays a DNF.
-    """
-    rated = []
-    for book, line in _with_lines(books, content):
-        if line is not None and book.status != STATUS_DNF and _is_rated(line):
-            book = replace(book, status=STATUS_READ)
-        rated.append(book)
-    return rated
+def parse_markers(reply: str) -> dict[str, str]:
+    """The statuses in a model reply, by marker; ``none`` and unknown ones are left out."""
+    start, end = reply.find("{"), reply.rfind("}")
+    try:
+        data = json.loads(reply[start : end + 1]) if 0 <= start < end else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("markers"), dict):
+        raise TbrReadError("tbr.errors.unreadable_reply")
+    statuses = {}
+    for marker, value in data["markers"].items():
+        if isinstance(value, dict):
+            value = value.get("status")
+        status = "tbr" if str(value).strip().lower() == "paused" else str(value).strip().lower()
+        if _marker_key(str(marker)) and status in (STATUS_READ, STATUS_DNF, STATUS_READING, STATUS_TBR):
+            statuses[_marker_key(str(marker))] = status
+    return statuses
 
 
 def legend_text(pairs: Sequence[dict]) -> str:
@@ -347,44 +530,47 @@ class TbrReader:
         self._chat = chat
         self._settings = settings
 
-    async def read(
-        self, content: str, hints: Sequence[dict] = ()
-    ) -> list[Book]:
-        """The books of a list; ``hints`` are an older legend of its owner."""
-        prompt = t("tbr.reader.prompt")
-        if hints:
-            prompt += "\n" + t("tbr.reader.hints", legend=legend_text(hints))
-        view = model_view(content)
-        reply = await self._complete(prompt, view, REPLY_MAX_TOKENS)
-        # The list's own legend overrides the older one.
-        legend = [*hints, *scan_legend(view).pairs]
-        books = apply_legend(drop_definitions(parse_books(reply), view), view, legend)
-        # A legend may give stars a meaning of the member's own.
-        if any(_STAR_RE.search(shorten_emojis(pair["symbol"])) for pair in legend):
-            return books
-        return apply_ratings(books, view)
+    async def read(self, content: str, hints: Sequence[dict] = ()) -> list[Book]:
+        """The books of a list; ``hints`` are the saved legend of its owner.
 
-    async def read_legend(self, content: str) -> Legend:
-        content = model_view(content)
-        if not content.strip():
+        A marker that says its meaning by itself (``:read:``, a check mark) is
+        taken at face value; the model is only asked about the rest.
+        """
+        key = read_key(content, hints)
+        uses = unexplained_markers(content, key)
+        for marker in list(uses):
+            status = face_value(marker)
+            if status is not None:
+                key.markers[_marker_key(marker)] = status
+                del uses[marker]
+        if uses:
+            key.guessed.update(await self._decode(content, uses))
+        return count_books(content, key)
+
+    def read_legend(self, content: str) -> Legend:
+        """The legend of a member's first post, if it has one."""
+        pairs, lines, _ = legend_entries(content)
+        if len(set(pairs.values())) < LEGEND_MIN_STATUSES:
             return Legend([], [])
-        plain = scan_legend(content)
-        if plain.pairs:
-            return plain
-        reply = await self._complete(
-            t("tbr.reader.legend_prompt"), content, LEGEND_MAX_TOKENS
+        return Legend(
+            [
+                {"symbol": symbol[:LEGEND_SYMBOL_LENGTH], "status": status}
+                for symbol, status in list(pairs.items())[:LEGEND_MAX_PAIRS]
+            ],
+            lines,
         )
-        return parse_legend(reply, content)
 
-    async def _complete(self, prompt: str, content: str, max_tokens: int) -> str:
+    async def _decode(self, content: str, uses: dict[str, _Use]) -> dict[str, str]:
         if not self._settings.chat_enabled:
             raise TbrReadError("tbr.errors.chatbot_off")
         try:
-            return await self._chat.complete_json(
-                prompt,
-                content,
-                max_tokens=max_tokens,
+            reply = await self._chat.complete_json(
+                t("tbr.reader.prompt"),
+                digest(content, uses),
+                max_tokens=REPLY_MAX_TOKENS,
                 timeout=READ_TIMEOUT_SECONDS,
+                repeat_penalty=REPEAT_PENALTY,
             )
         except ChatError as exc:
             raise TbrReadError("tbr.errors.model_unavailable") from exc
+        return parse_markers(reply)

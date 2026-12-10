@@ -717,32 +717,54 @@ When a month's results are published its list stays in the thread but is
 unpinned. Two days before the end of the month the bot pings the participants
 there, with an embed showing each one's list and how many books it currently
 counts as read and DNF (nothing is stored or paid). At the daily reset on the
-1st the chatbot's utility model reads every list: a finished book is worth 1
-point, a DNF 0.5, anything else 0. A book with a star rating after it on its
-line counts as read unless it is a DNF. Each model request here may take up to
-five minutes, and the model's thinking mode is off. Custom emojis reach the
-model as `:name:`. Decorative emoji rows are left out, and a legend only counts
-if the post spells out at least two different statuses in words. The legend in
-the first post of a member's thread is read once, saved, and handed to the model
-as an older hint (the current list comes first). It is read again at the next
-tally only if an edit changes the legend's lines (or edits a post that had
-none); a saved legend survives its post losing it, and is forgotten when the
-member leaves. Every participant earns 1000 XP for taking part, plus the maximum
+1st every list is counted: a finished book is worth 1
+point, a DNF 0.5, anything else 0. The bot splits each post into lines and
+reads it through its legend. A line holding one emoji or symbol
+and nothing but status wording (`FINISHED`, `DNF`, `Currently reading`, `To be
+read`, `Not started`, `Paused` and the like; also several entries on one line
+separated by `|` or `,`) defines that symbol. A line takes the status of the
+first symbol it carries that is explained, otherwise of the `tag` it ends with
+(for example `` `IN PROGRESS` ``) or the heading it sits under (for example
+`Done`, or a label such as `Want to read:`, or a legend entry like `EMOJI
+Reading` above plain titles), otherwise it is not started. A rated book (stars
+after the title) that nothing else marks has been read. A line struck through
+from start to end (`~~title~~`, every word, emoji aside) is always a DNF; a
+partly struck line is not. The wording the bot knows is the `STATUS_WORDS` table in
+`bot/services/tbr_reader.py`. Without a legend, a marker that says its meaning
+by itself is taken at face value: a check mark, or an emoji named with that
+wording (`:read:`, `:done:`, `:dnf:`, `:to_read:`). A legend always overrides
+it. Markers still unexplained (ratings, decoration, a `:book:`) are put to the
+chatbot's utility model, only when there are any; it judges them by their name
+and example lines, and a marker whose name says nothing about reading
+(`:giggle:`) means nothing. What the model decides is the weakest evidence: the
+legend, tags, check marks and names, and the heading a line sits under, all
+win over it. This needs the chatbot toggle on: while it is off or
+the model is unreachable such a list could not be read and needs Adjust or
+Re-read in the review. Each model request may take up to five minutes, and its
+thinking mode is off. Legend lines, headings,
+goal lines such as `6/15 books`, links, `-#` notes and lines ending in a full
+stop are not counted as books. Lines are grouped into blocks (runs between blank
+lines and headings): a plain line among lines that start with an emoji, symbol
+or bullet is a caption or remark (for example `December TBR`, or an italic
+note), and so is a lone plain paragraph standing apart from the lists. A list
+written entirely in plain lines keeps every line. A book that lacks the emoji
+its neighbours start with is therefore skipped, so review the counts. The legend in the first post of a member's thread is read
+once and saved, and applies to the list wherever the list does not explain a
+symbol itself; the list's own legend wins. It only counts if it gives at least
+two different statuses. It is read again at the next tally only if an edit
+changes the legend's lines (or edits a post that had none); a saved legend
+survives its post losing it, and is forgotten when the member leaves. Every participant earns 1000 XP for taking part, plus the maximum
 completion XP (`/tbr xp set`, default 500) times their share of points. Nothing
 is paid at that point: a review listing every list's counts and the XP it would
 earn is posted in the bot updates channel. Admins can correct a member's counts
 (Adjust) or have a list read again (Re-read); a list that could not be read
-(model down or chatbot off) needs one of the two. Publish then pays the XP. A
+(model down or chatbot off while it has markers to decode) needs one of the two. Publish then pays the XP. A
 leaderboard of everyone, laid out like the XP leaderboard with the level
 progress earned, is posted in the masterpost. Members whose XP is frozen receive
 nothing; their XP is shown struck out with an ice cube. Members who leave, or
 whose thread is deleted, are dropped from unfinished months. While a month is
 under review, deleting a list or changing its heading no longer stops its
-tracking. A legend written as emojis next to status words (for example
-`FINISHED` or `DNF`) is read by code, and a book line carrying one of its
-symbols gets that status whatever the model answered; a legend in the list
-itself takes priority. Legend lines the model mistakes for books are not
-counted.
+tracking.
 
 ```
 /tbr channel set forum:
@@ -756,7 +778,7 @@ counted.
 /tbr planning set member: message: [month:]
 /tbr planning remove member: [month:]
 /tbr planning list [month:]
-/tbr dryrun [message:] [month:] [member:]
+/tbr dryrun [message:] [month:] [user:]
 ```
 **Permissions:** 🔒 Admin
 
@@ -766,7 +788,7 @@ results (default: the admin review as it would be posted, then the leaderboard
 and any list that could not be read), participant list, reminder, welcome or
 long list warning), without paying, pinging or posting, and `limit` sets the
 list length above which the owner is warned it may be cut off (default 3000
-characters). `month` is a month name or `YYYY-MM`. With `member`, the results preview reads only that member's list, to check it is understood.
+characters). `month` is a month name or `YYYY-MM`. With `user`, the results preview reads only that member's list, to check it is understood.
 
 ## Settings
 

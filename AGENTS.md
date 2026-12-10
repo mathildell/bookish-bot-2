@@ -123,8 +123,7 @@ Implemented features:
   list per month (per-month title emoji, redrawn on changes and hourly; first posted only once
   the month has started and earlier months are tallied, unpinned but kept once
   results are posted) in the masterpost thread, pings participants 2 days before the
-  tally (embed with each list's current read/DNF counts), and at the daily reset on the 1st has the utility model extract each
-  list, hinted by the legend saved from the member's first thread post (re-read only after relevant edits; plain emoji legends are read and applied by code) (read = 1, DNF = 0.5; XP = 1000 for taking part plus configurable maximum (default 500) x share, none for XP-frozen members), then posts a review in the updates channel where admins adjust counts or re-read lists (unreadable ones need one of the two) and press Publish, which
+  tally (embed with each list's current read/DNF counts), and at the daily reset on the 1st counts each list: code splits the post into lines and reads them through the legend (symbol lines made of status wording, `tags` and headings, via a wording dictionary), with a fully struck-through line always a DNF, rated books read, status labels and legend-like lines opening sections, check marks and names like `:read:` taken at face value, plain captions and remarks dropped, and the utility model only deciding markers still unexplained, hinted by the legend saved from the member's first thread post (re-read only after relevant edits) (read = 1, DNF = 0.5; XP = 1000 for taking part plus configurable maximum (default 500) x share, none for XP-frozen members), then posts a review in the updates channel where admins adjust counts or re-read lists (unreadable ones need one of the two) and press Publish, which
   pays XP once per entry and posts the leaderboard (`/tbr dryrun` previews the review too). `/tbr` is admin-only (channel, masterpost,
   welcome, emoji, xp, window, limit, view, planning set/remove/list, dryrun). The bot is single-server,
   so the TBR tables have no guild column.
@@ -271,7 +270,7 @@ bot/
     tickets.py             ticket settings/tickets + embeds + Reopen button expiry
     view_messages.py       tracked public views (restore/expiry/purge)
     tbr.py                 monthly TBR window/heading/scoring rules + persistence
-    tbr_reader.py          utility-model extraction of a TBR list
+    tbr_reader.py          wording dictionary + legend/tag/heading reader that counts a TBR list; utility model fallback for unexplained markers
     tbr_events.py          TBR welcome, tracking, participant list, reminder, tally
     reset.py               bot-wide daily reset clock (reset days, weekly/release/theme timing)
     timezones.py           IANA timezone search/validation + naive-UTC helpers shared by streaks, reminders and birthdays

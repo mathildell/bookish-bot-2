@@ -65,21 +65,23 @@ tbr:
       failed: "%{month} could not be published. Check the masterpost and the bot's logs, then press Publish again."
   reader:
     prompt: |-
-      You extract a reader's monthly book list. The user message is that list, written in Discord markdown with the reader's own layout and emojis.
-      Reply with JSON only, shaped as {"books": [{"title": "...", "status": "read"}]}.
-      status is one of "read" (finished), "dnf" (did not finish, abandoned), "reading" (in progress) or "tbr" (not started).
-      Work out what each emoji, symbol or text style means from a legend in the message if there is one, otherwise from context. Star ratings usually mean the book was read. Struck-through titles usually mean dnf unless the legend says otherwise.
-      Crossed-out (~~struck-through~~) titles are still books on the list: always include them.
-      Books under a "Current Reads" heading are "reading": they are not finished yet.
-      The legend, headings, notes and chatter are not books. List every book exactly once. If you cannot tell a book's status, use "tbr".
-    hints: |-
-      Older notes on this reader's symbols: %{legend}.
-      They may be outdated. A legend in the list comes first, then how symbols are clearly used in the list; use these notes only for what is still unclear. They are not books.
-    legend_prompt: |-
-      The user message is a post from a reader's book list thread, written in Discord markdown. Find its legend: the explanation of what emojis, symbols or text styles mean for reading progress.
-      Reply with JSON only, shaped as {"legend": [{"symbol": "...", "status": "read"}]}.
-      status is one of "read" (finished), "dnf" (did not finish, abandoned), "reading" (in progress) or "tbr" (not started).
-      Books are not part of the legend. Most posts have no legend: only report what the post explains in words, and otherwise reply with an empty list.
+      You decode how a reader marks reading progress in a Discord book-list post, so the books can be counted.
+      The user message lists markers (emoji, symbols, `tags`) the reader uses, where each sits on its lines, and example lines. Their legend, if any, could not be matched, so judge each marker by its name and the example lines.
+      Give every marker one status:
+      read = finished (a ":done:" emoji or a check mark means read); dnf = abandoned; reading = in progress; tbr = not started or planned; paused; none = decoration, star rating, genre, format, club, or anything else that is not reading progress.
+      Only give a status the marker's own name or the line itself spells out (":done:", ":dnf:", a check mark, "(finished)"). A marker whose name says nothing about reading, such as ":x1:", ":giggle:" or ":book:", is none, however it is used. Markers at the END of lines are usually ratings: none. When unsure, answer none.
+      Reply with JSON only, shaped as {"markers": {"<marker>": "<status>"}}
+    digest:
+      opening: |-
+        Opening lines of the list:
+        %{lines}
+      markers: |-
+        Markers to decode:
+        %{lines}
+      marker: |-
+        MARKER %{marker}
+          at line start: %{lead}, at line end: %{trail}, elsewhere: %{mid}
+          examples: %{examples}
   errors:
     chatbot_off: "the chatbot is switched off"
     model_unavailable: "the model could not be reached"
@@ -174,7 +176,7 @@ tbr:
   dryrun:
     description: "Privately preview a TBR message without paying or posting anything"
     param_message: "Which message to preview (default: results)"
-    param_member: "Only read this member's list (results only)"
+    param_user: "Only read this member's list (results only)"
     member_results_only: "Previewing a single member only works for the month-end results."
     no_member_list: "%{user} has no readable tracked list for %{month}."
     choices:

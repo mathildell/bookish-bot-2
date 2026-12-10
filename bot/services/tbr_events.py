@@ -715,17 +715,12 @@ async def _legend_hints(
     previous = tuple(saved.pairs) if saved is not None else ()
     try:
         first = await thread.fetch_message(thread.id)
-        legend = await reader.read_legend(first.content)
+        legend = reader.read_legend(first.content)
     except discord.NotFound:
         await service.keep_legend(user_id)
         return previous
     except discord.HTTPException:
         logger.warning("Could not open TBR first post %s", thread.id, exc_info=True)
-        return previous
-    except TbrReadError as exc:
-        # Hints are optional, so they never hold up payouts; a model that is
-        # really down fails on the list itself.
-        logger.warning("No legend for TBR thread %s: %s", thread.id, exc.key)
         return previous
     await service.save_legend(
         user_id,

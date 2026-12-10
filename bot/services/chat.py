@@ -364,6 +364,7 @@ class ChatService:
         *,
         max_tokens: int = 300,
         timeout: float | None = None,
+        repeat_penalty: float | None = None,
     ) -> str:
         """A deterministic, JSON-only completion for structured extraction.
 
@@ -385,6 +386,8 @@ class ChatService:
             "reasoning_effort": "none",
             "options": {"num_ctx": self.num_ctx},
         }
+        if repeat_penalty is not None:
+            payload["options"]["repeat_penalty"] = repeat_penalty
         data = await self._request_completion(payload, timeout=timeout)
         reply = self.clean_reply(self.extract_reply(data))
         if not reply:
