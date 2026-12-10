@@ -622,7 +622,7 @@ class ReminderTests(unittest.TestCase):
 
     def _messages(self, readings):
         return tbr_events.reminder_messages(
-            self.client, 1, readings, link="https://x", when=datetime(2027, 1, 1, 6)
+            self.client, 1, readings, when=datetime(2027, 1, 1, 6)
         )
 
     @staticmethod
@@ -1239,7 +1239,6 @@ class ParticipantRoleTests(unittest.TestCase):
             MasterpostEmbedTests.client,
             1,
             [tbr_events.Reading(entry)],
-            link="x",
             when=datetime(2026, 12, 31),
             role_id=9,
         )

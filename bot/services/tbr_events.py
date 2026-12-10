@@ -640,7 +640,6 @@ def reminder_messages(
     guild_id: int,
     readings: list[Reading],
     *,
-    link: str,
     when: datetime,
     role_id: int | None = None,
 ) -> list[dict]:
@@ -650,7 +649,6 @@ def reminder_messages(
     """
     intro = t(
         "tbr.reminder.content",
-        link=link,
         time=_timestamp(when, "f"),
         relative=_timestamp(when, "R"),
     )
@@ -716,7 +714,6 @@ async def send_reminder(
                 service.client,
                 guild.id,
                 readings,
-                link=jump_url(guild.id, thread.id, row.roster_message_id),
                 when=tally_time(month),
                 role_id=service.participant_role_id,
             )

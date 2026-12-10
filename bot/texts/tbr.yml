@@ -22,7 +22,7 @@ tbr:
   reminder:
     title: "The end of the month is approaching!"
     content: |-
-      Reminder to check your TBR threads and update your respective lists! Check out the [masterpost 📋](%{link})
+      Reminder to check your TBR threads and update your respective lists!
       Results will be tallied %{relative}, on %{time}.
       ### The following are the current stats:
   progress:
