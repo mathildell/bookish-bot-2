@@ -136,15 +136,15 @@ PICKER_TIMEOUT_SECONDS = 600
 MAX_BOOKS = 999
 
 
-def parse_counts(read: str, dnf: str, books: str) -> Tally | None:
+def parse_counts(read: str, partial: str, books: str) -> Tally | None:
     """An admin's counts, or ``None`` if they cannot describe a list."""
-    values = [value.strip() for value in (read, dnf, books)]
+    values = [value.strip() for value in (read, partial, books)]
     if not all(value.isascii() and value.isdigit() for value in values):
         return None
-    read_count, dnf_count, book_count = (int(value) for value in values)
-    if read_count + dnf_count > book_count or book_count > MAX_BOOKS:
+    read_count, partial_count, book_count = (int(value) for value in values)
+    if read_count + partial_count > book_count or book_count > MAX_BOOKS:
         return None
-    return Tally(books=book_count, read=read_count, dnf=dnf_count)
+    return Tally(books=book_count, read=read_count, partial=partial_count)
 
 
 class TbrCountsModal(discord.ui.Modal):
@@ -153,7 +153,7 @@ class TbrCountsModal(discord.ui.Modal):
         self.month = month
         self.user_id = user_id
         self.inputs = []
-        for name in ("read", "dnf", "books"):
+        for name in ("read", "partial", "books"):
             field = discord.ui.TextInput(
                 default=None if current is None else str(getattr(current, name)),
                 max_length=3,

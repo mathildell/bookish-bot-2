@@ -36,17 +36,17 @@ DEFAULT_MAX_XP = 500
 PARTICIPATION_XP = 1000
 MIN_MAX_XP = 1
 MAX_MAX_XP = 100000
-DNF_POINTS = 0.5
+PARTIAL_POINTS = 0.5
 
 STATE_OPEN = "open"
 STATE_REVIEW = "review"
 STATE_DONE = "done"
 
 STATUS_READ = "read"
-STATUS_DNF = "dnf"
+STATUS_PARTIAL = "partial"
 STATUS_READING = "reading"
 STATUS_TBR = "tbr"
-STATUSES = (STATUS_READ, STATUS_DNF, STATUS_READING, STATUS_TBR)
+STATUSES = (STATUS_READ, STATUS_PARTIAL, STATUS_READING, STATUS_TBR)
 
 _MONTH_NAMES = (
     "january",
@@ -84,11 +84,11 @@ class Book:
 class Tally:
     books: int
     read: int
-    dnf: int
+    partial: int
 
     @property
     def points(self) -> float:
-        return self.read + self.dnf * DNF_POINTS
+        return self.read + self.partial * PARTIAL_POINTS
 
     @property
     def score(self) -> float:
@@ -109,7 +109,7 @@ def tally_books(books: Sequence[Book]) -> Tally:
     return Tally(
         books=len(books),
         read=sum(book.status == STATUS_READ for book in books),
-        dnf=sum(book.status == STATUS_DNF for book in books),
+        partial=sum(book.status == STATUS_PARTIAL for book in books),
     )
 
 
@@ -117,7 +117,7 @@ def tally_of(entry: TbrEntry) -> Tally:
     return Tally(
         books=entry.books or 0,
         read=entry.read_books or 0,
-        dnf=entry.dnf_books or 0,
+        partial=entry.partial_books or 0,
     )
 
 
@@ -403,7 +403,7 @@ class TbrService:
             row.message_id = message_id
             row.heading_tracked = heading_tracked
             if not row.paid:
-                row.books = row.read_books = row.dnf_books = None
+                row.books = row.read_books = row.partial_books = None
             await session.commit()
 
     async def set_heading_tracked(self, entry_id: int) -> None:
@@ -428,7 +428,7 @@ class TbrService:
                 return
             row.books = tally.books
             row.read_books = tally.read
-            row.dnf_books = tally.dnf
+            row.partial_books = tally.partial
             await session.commit()
 
     async def delete_entry(self, entry_id: int) -> None:

@@ -609,7 +609,7 @@ def _progress(reading: Reading) -> str:
     tally = reading.tally
     if tally is None:
         return t("tbr.progress.unknown")
-    return t("tbr.progress.counted", read=tally.read, books=tally.books, dnf=tally.dnf)
+    return t("tbr.progress.counted", read=tally.read, books=tally.books, partial=tally.partial)
 
 
 def reminder_messages(
@@ -882,7 +882,7 @@ def ranked_entries(standings: list[Standing]) -> list[str]:
                         "tbr.leaderboard.completion",
                         percent=round(tally.score * 100),
                         read=tally.read,
-                        dnf=tally.dnf,
+                        partial=tally.partial,
                         books=tally.books,
                     ),
                     _xp_line(standing),

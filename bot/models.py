@@ -1170,7 +1170,9 @@ class TbrEntry(Base):
     # Filled at the tally; ``books`` is null until the list has been read.
     books: Mapped[int | None] = mapped_column(Integer, nullable=True)
     read_books: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    dnf_books: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    partial_books: Mapped[int | None] = mapped_column(
+        "dnf_books", Integer, nullable=True
+    )
     xp: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The member's total XP just before the payout, and whether their XP was
     # frozen then (``xp`` is what they missed out on).

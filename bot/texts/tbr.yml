@@ -8,7 +8,7 @@ tbr:
     **Welcome to your TBR thread!**
     To join a month, post your list here with the month in a heading, for example `## March` or `## My Mar picks`.
     You can post it from 3 days before the 1st up to %{days} day(s) after it. I'll react with %{emoji} on the list I'm tracking; only your first one of the month counts.
-    Mark your books however you like and keep editing that message. At the end of the month I'll read it and award XP: a finished book is worth 1 point, a DNF half a point.
+    Mark your books however you like and keep editing that message. At the end of the month I'll read it and award XP: a finished book is worth 1 point, a partly read one (a DNF, or progress made) half a point.
   long_list: "What a daring TBR! Unfortunately, I can't quite keep pace with you: this list is so long that some of its books might get dropped from the tally. Keeping it under %{limit} characters should help me count them all."
   dismiss:
     label: "Dismiss"
@@ -26,14 +26,14 @@ tbr:
       Results will be tallied %{relative}, on %{time}.
       ### The following are the current stats:
   progress:
-    counted: "(%{read}/%{books} read, plus %{dnf} DNF)"
+    counted: "(%{read}/%{books} read, plus %{partial} partial)"
     unknown: "(couldn't be counted yet)"
   leaderboard:
     title: "## %{emoji} %{month} Leaderboard %{emoji2}"
     intro: |-
       Thank you for participating this month! <a:aBunnyHappyYay:1494163310826881244> 
       Here are the base `%{participation}` XP for joining, plus the max `%{xp}` XP depending on your progress!
-    completion: "> **%{percent}%** completed (%{read}/%{books} read, plus %{dnf} DNF)"
+    completion: "> **%{percent}%** completed (%{read}/%{books} read, plus %{partial} partial)"
     frozen: "> %{frozen}~~**`%{xp}` XP**~~ (Level `%{l}`, `%{n}`/`%{needed}` XP)"
   review:
     title: "TBR review: %{month}"
@@ -54,10 +54,10 @@ tbr:
     counts:
       title: "Correct the counts"
       read: "Books read"
-      dnf: "Books not finished (DNF)"
+      partial: "Partly read books (DNF, progress made)"
       books: "Books on the list"
       saved: "%{user}'s counts are updated."
-      invalid: "Use whole numbers, with read plus DNF no higher than the books on the list."
+      invalid: "Use whole numbers, with read plus partial no higher than the books on the list."
     outcome:
       done: "The results for %{month} are posted."
       closed: "This review is no longer open."
@@ -68,7 +68,7 @@ tbr:
       You decode how a reader marks reading progress in a Discord book-list post, so the books can be counted.
       The user message lists markers (emoji, symbols, `tags`) the reader uses, where each sits on its lines, and example lines. Their legend, if any, could not be matched, so judge each marker by its name and the example lines.
       Give every marker one status:
-      read = finished (a ":done:" emoji or a check mark means read); dnf = abandoned; reading = in progress; tbr = not started or planned; paused; none = decoration, star rating, genre, format, club, or anything else that is not reading progress.
+      read = finished (a ":done:" emoji or a check mark means read); partial = abandoned (DNF) or partly read (made progress); reading = in progress; tbr = not started or planned; paused; none = decoration, star rating, genre, format, club, or anything else that is not reading progress.
       Only give a status the marker's own name or the line itself spells out (":done:", ":dnf:", a check mark, "(finished)"). A marker whose name says nothing about reading, such as ":x1:", ":giggle:" or ":book:", is none, however it is used. Markers at the END of lines are usually ratings: none. When unsure, answer none.
       Reply with JSON only, shaped as {"markers": {"<marker>": "<status>"}}
     digest:

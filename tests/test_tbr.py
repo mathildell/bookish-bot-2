@@ -107,7 +107,7 @@ class WindowTests(unittest.TestCase):
 
 class ScoreTests(unittest.TestCase):
     def test_read_and_dnf_points(self) -> None:
-        tally = tbr_service.tally_books(books("read", "dnf", "tbr", "reading"))
+        tally = tbr_service.tally_books(books("read", "partial", "tbr", "reading"))
         self.assertEqual((tally.points, tally.score, tally.xp(500)), (1.5, 0.375, 188))
 
     def test_full_and_empty_lists(self) -> None:
@@ -174,8 +174,8 @@ class StatusWordsTests(unittest.TestCase):
         for wording, status in (
             ("FINISHED", "read"),
             ("Read & Favorited", "read"),
-            ("`DNF`", "dnf"),
-            ("did not finish", "dnf"),
+            ("`DNF`", "partial"),
+            ("did not finish", "partial"),
             ("Currently Reading", "reading"),
             ("in progress", "reading"),
             ("To be Read", "tbr"),
@@ -189,7 +189,7 @@ class StatusWordsTests(unittest.TestCase):
         self.assertEqual(tbr_reader.status_of("not started"), "tbr")
 
     def test_unknown_or_conflicting_wording_is_not_a_status(self) -> None:
-        for wording in ("Audiobook", "Made Progress", "read and dnf", "Dune Messiah", ""):
+        for wording in ("Audiobook", "read and dnf", "Dune Messiah", ""):
             self.assertIsNone(tbr_reader.status_of(wording), wording)
 
 
@@ -203,7 +203,7 @@ class ReaderTests(unittest.TestCase):
                 ("Better Not Pout", "read"),
                 ("Long Live Evil", "reading"),
                 ("Hockey Boy", "read"),
-                ("Beauty", "dnf"),
+                ("Beauty", "partial"),
                 ("Zero Pucks Given", "tbr"),
             ],
         )
@@ -220,7 +220,7 @@ class ReaderTests(unittest.TestCase):
             [
                 ("Dune** by Frank Herbert".replace("**", ""), "tbr"),
                 ("Emma by Jane Austen", "read"),
-                ("Ulysses", "dnf"),
+                ("Ulysses", "partial"),
                 ("Hobbit", "reading"),
             ],
         )
@@ -232,7 +232,7 @@ class ReaderTests(unittest.TestCase):
         )
         self.assertEqual(
             _statuses(content),
-            [("Dune", "read"), ("Emma", "dnf"), ("Oz", "reading")],
+            [("Dune", "read"), ("Emma", "partial"), ("Oz", "reading")],
         )
 
     def test_letters_are_not_symbols(self) -> None:
@@ -258,7 +258,7 @@ class ReaderTests(unittest.TestCase):
 
     def test_a_marker_beats_the_heading_it_sits_under(self) -> None:
         content = ":x: - DNF\n:y: - Finished\n## Finished\n:x: Dune\n:z: Emma"
-        self.assertEqual(_statuses(content), [("Dune", "dnf"), ("Emma", "read")])
+        self.assertEqual(_statuses(content), [("Dune", "partial"), ("Emma", "read")])
 
     def test_tags_are_markers_too(self) -> None:
         content = "## books\nfirst book `IN PROGRESS`\nsecond book `TBR`"
@@ -300,10 +300,10 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(
             _statuses(content),
             [
-                ("Emma", "dnf"),
-                ("Dune by Frank", "dnf"),
+                ("Emma", "partial"),
+                ("Dune by Frank", "partial"),
                 ("Oz", "reading"),
-                ("Ulysses", "dnf"),
+                ("Ulysses", "partial"),
                 ("Hobbit", "reading"),
             ],
         )
@@ -331,7 +331,7 @@ class ReaderTests(unittest.TestCase):
         )
 
     def test_the_lists_own_legend_beats_the_saved_one(self) -> None:
-        hints = [{"symbol": ":BookMagicWhirl:", "status": "dnf"}]
+        hints = [{"symbol": ":BookMagicWhirl:", "status": "partial"}]
         self.assertEqual(_statuses(BELLA, hints)[2], ("Better Not Pout", "read"))
 
     def test_an_empty_post_has_no_books(self) -> None:
@@ -346,8 +346,8 @@ class FaceValueTests(unittest.TestCase):
             (":Finished:", "read"),
             (":to_read:", "tbr"),
             (":currently_reading:", "reading"),
-            (":dnf:", "dnf"),
-            (":DNF2:", "dnf"),
+            (":dnf:", "partial"),
+            (":DNF2:", "partial"),
             (":check:", "read"),
             ("\u2705", "read"),
             ("\u2714", "read"),
@@ -363,7 +363,7 @@ class FaceValueTests(unittest.TestCase):
         content = ":read: Dune\n:read: Emma\n\u2705 Oz\n:dnf: Hobbit\n:tbr: Ulysses"
         books = asyncio.run(reader.read(content))
         self.assertEqual(
-            [b.status for b in books], ["read", "read", "read", "dnf", "tbr"]
+            [b.status for b in books], ["read", "read", "read", "partial", "tbr"]
         )
         chat.complete_json.assert_not_called()
 
@@ -435,6 +435,23 @@ class ChatterTests(unittest.TestCase):
         chat.complete_json.assert_not_called()
 
 
+class ProgressWordingTests(unittest.TestCase):
+    def test_made_progress_is_a_partial_read(self) -> None:
+        for wording in ("Made Progress", "made some progress", "Progressed", "progress made"):
+            self.assertEqual(tbr_reader.status_of(wording), "partial", wording)
+
+    def test_in_progress_and_progressing_are_not_partial(self) -> None:
+        self.assertEqual(tbr_reader.status_of("In Progress"), "reading")
+        self.assertIsNone(tbr_reader.status_of("progressing"))
+
+    def test_a_legend_can_use_progress_and_dnf_together(self) -> None:
+        content = ":a: - Made progress\n:b: - DNF\n:a: Dune\n:b: Emma\n:a: Oz"
+        self.assertEqual(
+            [status for _, status in _statuses(content)],
+            ["partial", "partial", "partial"],
+        )
+
+
 class SectionAndRatingTests(unittest.TestCase):
     def test_a_rated_book_has_been_read(self) -> None:
         content = "\u2b50 Dune\nEmma \u2b50\u2b50\nOz <:star_full:1>\nHobbit"
@@ -449,7 +466,7 @@ class SectionAndRatingTests(unittest.TestCase):
             ":a: Dune \u2b50\u2b50\n:b: Emma \u2b50"
         )
         self.assertEqual(
-            [status for _, status in _statuses(content)], ["reading", "dnf"]
+            [status for _, status in _statuses(content)], ["reading", "partial"]
         )
 
     def test_stars_are_never_put_to_the_model(self) -> None:
@@ -547,7 +564,7 @@ class ModelFallbackTests(unittest.TestCase):
         chat.complete_json.assert_not_called()
 
     def test_the_lists_own_legend_beats_the_model(self) -> None:
-        reply = {"markers": {":a:": "dnf"}}
+        reply = {"markers": {":a:": "partial"}}
         self.assertEqual(
             _statuses(":a: - Finished\n:a: Dune", reply=reply), [("Dune", "read")]
         )
@@ -614,7 +631,7 @@ class ReminderTests(unittest.TestCase):
         return tbr_events.Reading(entry, **values)
 
     def test_pings_outside_and_progress_inside_the_embed(self) -> None:
-        half = tbr_service.tally_books(books("read", "dnf", "tbr", "read"))
+        half = tbr_service.tally_books(books("read", "partial", "tbr", "read"))
         [message] = self._messages(
             [self._reading(1, tally=half), self._reading(2, error="down")]
         )
@@ -622,7 +639,7 @@ class ReminderTests(unittest.TestCase):
         text = message["embed"].description
         self.assertIn("<t:1798783200:f>", text)
         self.assertIn("/channels/1/2/3", text)
-        self.assertIn("(2/4 read, plus 1 DNF)", text)
+        self.assertIn("(2/4 read, plus 1 partial)", text)
         self.assertIn("(couldn't be counted yet)", text)
 
     def test_many_participants_are_split_without_losing_anyone(self) -> None:
@@ -699,10 +716,10 @@ class _FakeService(tbr_service.TbrService):
 
     async def record_tally(self, entry_id, tally):
         entry = self.rows[entry_id]
-        entry.books, entry.read_books, entry.dnf_books = (
+        entry.books, entry.read_books, entry.partial_books = (
             tally.books,
             tally.read,
-            tally.dnf,
+            tally.partial,
         )
 
     async def delete_entry(self, entry_id):
@@ -728,7 +745,7 @@ def _entry(number: int):
         message_id=number,
         books=None,
         read_books=None,
-        dnf_books=None,
+        partial_books=None,
         paid=False,
         xp=None,
     )
@@ -809,7 +826,7 @@ class TallyTests(unittest.TestCase):
         service.row.state = "review"
         with patch.object(tbr_events, "post_review", AsyncMock()):
             for entry in entries:
-                tally = tbr_service.Tally(books=2, read=1, dnf=0)
+                tally = tbr_service.Tally(books=2, read=1, partial=0)
                 self.assertTrue(
                     asyncio.run(
                         tbr_events.set_counts(
@@ -836,7 +853,7 @@ class TallyTests(unittest.TestCase):
 
     def test_counts_only_change_during_review(self) -> None:
         service = _FakeService([_entry(1)])
-        tally = tbr_service.Tally(books=1, read=1, dnf=0)
+        tally = tbr_service.Tally(books=1, read=1, partial=0)
         self.assertFalse(
             asyncio.run(tbr_events.set_counts(None, service, "2026-12", 1, tally))
         )
@@ -846,7 +863,7 @@ class ReviewPostTests(unittest.TestCase):
     client = SimpleNamespace(default_embed_color=None, transparent_embed_image=None)
 
     def _rows(self, count):
-        full = tbr_service.Tally(books=4, read=1, dnf=1)
+        full = tbr_service.Tally(books=4, read=1, partial=1)
         rows = []
         for number in range(count):
             entry = SimpleNamespace(user_id=10**18 + number, thread_id=10**18,
@@ -863,7 +880,7 @@ class ReviewPostTests(unittest.TestCase):
         self.assertTrue(all(len(e.description) <= 4096 for e in embeds))
         self.assertEqual(sum(e.description.count("<@") for e in embeds), 40)
         self.assertIn("1 list(s) still need counts", embeds[0].description)
-        self.assertIn("(1/4 read, plus 1 DNF) -> `1375` XP", embeds[0].description)
+        self.assertIn("(1/4 read, plus 1 partial) -> `1375` XP", embeds[0].description)
 
     def test_buttons_sit_on_the_last_message_and_leave_when_published(self) -> None:
         row = SimpleNamespace(review_message_ids=[7])
@@ -898,14 +915,14 @@ class ReviewPostTests(unittest.TestCase):
     def test_counts_must_fit_the_list(self) -> None:
         self.assertEqual(
             tbr_commands.parse_counts(" 2", "1", "4"),
-            tbr_service.Tally(books=4, read=2, dnf=1),
+            tbr_service.Tally(books=4, read=2, partial=1),
         )
         for values in (("3", "2", "4"), ("-1", "0", "4"), ("a", "0", "4")):
             self.assertIsNone(tbr_commands.parse_counts(*values))
 
     def test_the_correction_forms_build(self) -> None:
         async def build():
-            current = tbr_service.Tally(books=4, read=2, dnf=1)
+            current = tbr_service.Tally(books=4, read=2, partial=1)
             modal = tbr_commands.TbrCountsModal("2026-12", 1, current)
             picker = tbr_commands.TbrMemberPicker("2026-12", "adjust")
             return modal.to_dict(), picker.to_components()
@@ -913,7 +930,7 @@ class ReviewPostTests(unittest.TestCase):
         modal, picker = asyncio.run(build())
         self.assertEqual(
             [row["label"] for row in modal["components"]],
-            ["Books read", "Books not finished (DNF)", "Books on the list"],
+            ["Books read", "Partly read books (DNF, progress made)", "Books on the list"],
         )
         self.assertEqual(len(picker), 1)
 
@@ -1127,7 +1144,7 @@ class LegendTests(unittest.TestCase):
         legend = _reader()[0].read_legend(self.LEGEND_POST)
         self.assertEqual(
             [(p["symbol"], p["status"]) for p in legend.pairs],
-            [(":tbr:", "tbr"), (":done:", "read"), (":dnf:", "dnf")],
+            [(":tbr:", "tbr"), (":done:", "read"), (":dnf:", "partial")],
         )
         self.assertEqual(
             legend.lines, [":tbr:  To be Read", ":done:  Finished", ":dnf:  DNF"]

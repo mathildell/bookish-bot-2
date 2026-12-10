@@ -21,7 +21,8 @@ from ..texts import t
 from .chat import ChatError, ChatService
 from .settings import BotSettingsService
 from .tbr import (
-    STATUS_DNF,
+    STATUSES,
+    STATUS_PARTIAL,
     STATUS_READ,
     STATUS_READING,
     STATUS_TBR,
@@ -60,7 +61,8 @@ STATUS_WORDS = {
         "checked",
         "checkmark",
     ),
-    STATUS_DNF: (
+    STATUS_PARTIAL: (
+        "partial",
         "dnf",
         "did not finish",
         "didn't finish",
@@ -68,6 +70,11 @@ STATUS_WORDS = {
         "gave up",
         "dropped",
         "quit",
+        "made progress",
+        "made some progress",
+        "some progress",
+        "progress made",
+        "progressed",
     ),
     STATUS_READING: (
         "currently reading",
@@ -409,7 +416,7 @@ def count_books(content: str, key: Key) -> list[Book]:
     books = []
     for item in book_lines(content, key):
         if _fully_struck(item.line):
-            status = STATUS_DNF
+            status = STATUS_PARTIAL
         else:
             status = _marked_status(item.line, key.markers)
             if status is None:
@@ -513,8 +520,10 @@ def parse_markers(reply: str) -> dict[str, str]:
     for marker, value in data["markers"].items():
         if isinstance(value, dict):
             value = value.get("status")
-        status = "tbr" if str(value).strip().lower() == "paused" else str(value).strip().lower()
-        if _marker_key(str(marker)) and status in (STATUS_READ, STATUS_DNF, STATUS_READING, STATUS_TBR):
+        status = {"paused": STATUS_TBR, "dnf": STATUS_PARTIAL}.get(
+            str(value).strip().lower(), str(value).strip().lower()
+        )
+        if _marker_key(str(marker)) and status in STATUSES:
             statuses[_marker_key(str(marker))] = status
     return statuses
 

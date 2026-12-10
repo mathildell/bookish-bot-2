@@ -716,9 +716,10 @@ unpublished review holds it back); lists are tracked and marked in the meantime.
 When a month's results are published its list stays in the thread but is
 unpinned. Two days before the end of the month the bot pings the participants
 there, with an embed showing each one's list and how many books it currently
-counts as read and DNF (nothing is stored or paid). At the daily reset on the
+counts as read and partly read (nothing is stored or paid). At the daily reset on the
 1st every list is counted: a finished book is worth 1
-point, a DNF 0.5, anything else 0. The bot splits each post into lines and
+point, a partly read one (a DNF, or `Made progress`, `Progressed`) 0.5, anything
+else 0 (`In progress` and `Progressing` stay unscored). The bot splits each post into lines and
 reads it through its legend. A line holding one emoji or symbol
 and nothing but status wording (`FINISHED`, `DNF`, `Currently reading`, `To be
 read`, `Not started`, `Paused` and the like; also several entries on one line
@@ -728,11 +729,11 @@ first symbol it carries that is explained, otherwise of the `tag` it ends with
 `Done`, or a label such as `Want to read:`, or a legend entry like `EMOJI
 Reading` above plain titles), otherwise it is not started. A rated book (stars
 after the title) that nothing else marks has been read. A line struck through
-from start to end (`~~title~~`, every word, emoji aside) is always a DNF; a
+from start to end (`~~title~~`, every word, emoji aside) is always a partial read; a
 partly struck line is not. The wording the bot knows is the `STATUS_WORDS` table in
 `bot/services/tbr_reader.py`. Without a legend, a marker that says its meaning
 by itself is taken at face value: a check mark, or an emoji named with that
-wording (`:read:`, `:done:`, `:dnf:`, `:to_read:`). A legend always overrides
+wording (`:read:`, `:done:`, `:dnf:`, `:to_read:`; `:dnf:` is a partial read). A legend always overrides
 it. Markers still unexplained (ratings, decoration, a `:book:`) are put to the
 chatbot's utility model, only when there are any; it judges them by their name
 and example lines, and a marker whose name says nothing about reading
