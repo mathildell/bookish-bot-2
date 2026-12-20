@@ -18,7 +18,7 @@ from ..services.members import resolve_members
 from ..services.embeds import new_embed, set_transparent_image
 from ..client import bot_of
 from ..texts import t
-from .checks import denial_message, require_admin
+from .checks import can_use_emoji, denial_message, require_admin
 from .listing import (
     EMBEDS_PER_PAGE,
     boost_value,

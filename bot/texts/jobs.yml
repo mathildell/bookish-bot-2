@@ -1,0 +1,6 @@
+# Notices about the bot's scheduled jobs.
+jobs:
+  failed_title: "A scheduled task failed"
+  failed_description: |
+    The `%{job}` task hit an error. It will try again on its next run; you'll hear about this error again in 24 hours if it keeps happening.
+    ```%{error}```

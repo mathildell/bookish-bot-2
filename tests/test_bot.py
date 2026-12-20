@@ -1131,6 +1131,18 @@ class PostStreakRemindersTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(view, bot_main.StreakLogView)
         self.assertEqual(view.children[0].label, t("streaks.log.button"))
 
+    async def test_rescue_reminders_are_posted(self) -> None:
+        channel = FakeNotifyChannel()
+        reminders = [self._reminder(1, "rescue")]
+
+        sent = await bot_main._post_streak_reminders(
+            FakeClient(), channel, reminders
+        )
+
+        self.assertEqual(sent, reminders)
+        self.assertEqual(channel.embeds[0].title, t("streaks.reminders.rescue_title"))
+        self.assertIsInstance(channel.views[0], bot_main.StreakRescueView)
+
     async def test_mentions_are_in_the_body_and_names_in_the_embed(self) -> None:
         channel = FakeNotifyChannel()
         reminders = [self._reminder(1, "custom")]

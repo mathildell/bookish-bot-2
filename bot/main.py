@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import time as dt_time, timedelta
+from datetime import datetime, time as dt_time, timedelta
+from functools import partial
 
 import discord
 from discord import app_commands
@@ -85,6 +86,7 @@ from .commands.biweekly_theme import (
 )
 from .client import BookishBot
 from .config import load_config
+from .jobs import JobGuard
 from .db import close_db, create_tables, init_db, session_scope
 from .notifications import (
     announce_level_up,
@@ -107,7 +109,7 @@ from .services.channels import (
     resolve_updates_channel,
 )
 from .services.chat import ChatService, configure_chat
-from .services.coupons import CouponService
+from .services.coupons import DEFAULT_FALLBACK_IMAGE, CouponService
 from .services.embeds import new_embed, set_transparent_image
 from .services.intro import IntroService
 from .services.level import WeeklyLeaderboardService, utcnow
@@ -368,6 +370,7 @@ async def run() -> None:
     bot.biweekly_theme = biweekly_theme
     bot.bot_settings = bot_settings
     bot.view_messages = view_messages
+    guard = JobGuard(bot, int(config.guild_id))
     bot.coupons = coupons
     bot.release_scraper = release_scraper
     bot.member_profiles = member_profiles
@@ -584,15 +587,12 @@ async def run() -> None:
 
     @tasks.loop(time=DAILY_TIMES)
     async def reconcile_boosters() -> None:
-        await reconcile_boosters_now()
+        await guard.run("reconcile_boosters", reconcile_boosters_now)
 
     @reconcile_boosters.before_loop
     async def _wait_ready() -> None:
         await bot.wait_until_ready()
-        try:
-            await reconcile_boosters_now()
-        except Exception:
-            logger.exception("Booster role catch-up failed")
+        await guard.run("reconcile_boosters", reconcile_boosters_now)
 
     async def poll_reviews_now() -> None:
         guild = bot.get_guild(int(config.guild_id))
@@ -617,15 +617,12 @@ async def run() -> None:
 
     @tasks.loop(time=THIRTY_MINUTE_TIMES)
     async def poll_reviews() -> None:
-        await poll_reviews_now()
+        await guard.run("poll_reviews", poll_reviews_now)
 
     @poll_reviews.before_loop
     async def _wait_ready_reviews() -> None:
         await bot.wait_until_ready()
-        try:
-            await poll_reviews_now()
-        except Exception:
-            logger.exception("Review poll catch-up failed")
+        await guard.run("poll_reviews", poll_reviews_now)
 
     async def post_releases_now() -> None:
         guild = bot.get_guild(int(config.guild_id))
@@ -646,7 +643,7 @@ async def run() -> None:
     async def post_releases() -> None:
         # Runs hourly so the reset hour can be changed at runtime; the service
         # only posts what is due since the reset.
-        await post_releases_now()
+        await guard.run("post_releases", post_releases_now)
 
     @post_releases.before_loop
     async def _wait_ready_releases() -> None:
@@ -654,23 +651,17 @@ async def run() -> None:
         # Catch up on anything missed while the bot was down; the work is
         # idempotent thanks to the announcement/monthly markers, and the
         # service itself waits for the configured post hour.
-        try:
-            await post_releases_now()
-            await releases.purge_expired_drafts()
-        except Exception:
-            logger.exception("Release catch-up failed")
+        await guard.run("post_releases", post_releases_now)
+        await guard.run("post_releases", releases.purge_expired_drafts)
 
     @tasks.loop(time=DAILY_TIMES)
     async def purge_releases() -> None:
-        await purge_old_releases()
+        await guard.run("purge_releases", purge_old_releases)
 
     @purge_releases.before_loop
     async def _wait_ready_release_purge() -> None:
         await bot.wait_until_ready()
-        try:
-            await purge_old_releases()
-        except Exception:
-            logger.exception("Release purge catch-up failed")
+        await guard.run("purge_releases", purge_old_releases)
 
     async def send_streak_reminders(guild: discord.Guild) -> None:
         reminders = await streaks.due_reminders()
@@ -680,18 +671,16 @@ async def run() -> None:
         if channel is None:
             logger.warning("Streak reminders due but no channel is set")
             return
-        sent = await _post_streak_reminders(
-            bot,
-            channel,
-            reminders,
-            guild=guild,
-        )
-        await streaks.mark_reminder(sent)
 
-    async def streak_hourly_now() -> None:
-        guild = bot.get_guild(int(config.guild_id))
-        if guild is None:
-            return
+        async def deliver(due: list[Reminder]) -> None:
+            sent = await _post_streak_reminders(bot, channel, due, guild=guild)
+            await streaks.mark_reminder(sent)
+
+        for kind in dict.fromkeys(reminder.kind for reminder in reminders):
+            due = [reminder for reminder in reminders if reminder.kind == kind]
+            await guard.run(f"streak_reminders_{kind}", partial(deliver, due))
+
+    async def close_streaks(guild: discord.Guild) -> None:
         closed = await streaks.close_due()
         if closed:
             logger.info("Closed %d streak(s)", len(closed))
@@ -701,21 +690,24 @@ async def run() -> None:
                 channel,
                 closed=closed,
             )
+
+    async def streak_hourly_now() -> None:
+        guild = bot.get_guild(int(config.guild_id))
+        if guild is None:
+            return
+        await guard.run("close_streaks", partial(close_streaks, guild))
         await send_streak_reminders(guild)
 
     @tasks.loop(time=HOURLY_TIMES)
     async def streak_hourly() -> None:
-        await streak_hourly_now()
+        await guard.run("streak_hourly", streak_hourly_now)
 
     @streak_hourly.before_loop
     async def _wait_ready_streaks() -> None:
         await bot.wait_until_ready()
         # Catch up on streaks that came due while the bot was down instead of
         # waiting for the next hour boundary.
-        try:
-            await streak_hourly_now()
-        except Exception:
-            logger.exception("Streak catch-up failed")
+        await guard.run("streak_hourly", streak_hourly_now)
 
     async def purge_streak_logs_now() -> None:
         removed = await streaks.purge_old_logs()
@@ -724,15 +716,12 @@ async def run() -> None:
 
     @tasks.loop(time=DAILY_TIMES)
     async def purge_streak_logs() -> None:
-        await purge_streak_logs_now()
+        await guard.run("purge_streak_logs", purge_streak_logs_now)
 
     @purge_streak_logs.before_loop
     async def _wait_ready_streak_purge() -> None:
         await bot.wait_until_ready()
-        try:
-            await purge_streak_logs_now()
-        except Exception:
-            logger.exception("Streak log purge catch-up failed")
+        await guard.run("purge_streak_logs", purge_streak_logs_now)
 
     async def _post_reminder_message(
         channel: discord.abc.Messageable,
@@ -776,6 +765,47 @@ async def run() -> None:
         )
         return message
 
+    async def deliver_reminder(
+        guild: discord.Guild, reminder, now: datetime
+    ) -> None:
+        channel = await resolve_notify_channel(guild, reminder.channel_id)
+        if channel is None:
+            logger.warning(
+                "Reminder %s has no reachable channel", reminder.id
+            )
+        elif not is_stale(reminder.next_run_at, now):
+            await _post_reminder_message(
+                channel,
+                bot,
+                user_id=reminder.user_id,
+                task_text=reminder.message,
+                description=schedule_description(reminder),
+                reminder_id=reminder.id,
+                role_id=reminder.role_id,
+            )
+        await reminders.mark_done(reminder, now)
+
+    async def deliver_snooze(
+        guild: discord.Guild, snooze, now: datetime
+    ) -> None:
+        channel = await resolve_notify_channel(guild, snooze.channel_id)
+        if channel is None:
+            logger.warning(
+                "Snoozed reminder %s has no reachable channel", snooze.id
+            )
+        elif not is_stale(snooze.due_at, now):
+            await _post_reminder_message(
+                channel,
+                bot,
+                user_id=snooze.user_id,
+                task_text=snooze.message,
+                description=None,
+                reminder_id=snooze.source_reminder_id,
+                role_id=snooze.role_id,
+                snoozed=True,
+            )
+        await reminders.discard_snooze(snooze)
+
     async def post_member_reminders_now() -> None:
         guild = bot.get_guild(int(config.guild_id))
         if guild is None:
@@ -783,55 +813,27 @@ async def run() -> None:
         now = level_service.utcnow()
 
         for reminder in await reminders.due(now):
-            channel = await resolve_notify_channel(guild, reminder.channel_id)
-            if channel is None:
-                logger.warning(
-                    "Reminder %s has no reachable channel", reminder.id
-                )
-            elif not is_stale(reminder.next_run_at, now):
-                await _post_reminder_message(
-                    channel,
-                    bot,
-                    user_id=reminder.user_id,
-                    task_text=reminder.message,
-                    description=schedule_description(reminder),
-                    reminder_id=reminder.id,
-                    role_id=reminder.role_id,
-                )
-            await reminders.mark_done(reminder, now)
+            await guard.run(
+                "member_reminder",
+                partial(deliver_reminder, guild, reminder, now),
+            )
 
         for snooze in await reminders.due_snoozes(now):
-            channel = await resolve_notify_channel(guild, snooze.channel_id)
-            if channel is None:
-                logger.warning(
-                    "Snoozed reminder %s has no reachable channel", snooze.id
-                )
-            elif not is_stale(snooze.due_at, now):
-                await _post_reminder_message(
-                    channel,
-                    bot,
-                    user_id=snooze.user_id,
-                    task_text=snooze.message,
-                    description=None,
-                    reminder_id=snooze.source_reminder_id,
-                    role_id=snooze.role_id,
-                    snoozed=True,
-                )
-            await reminders.discard_snooze(snooze)
+            await guard.run(
+                "snoozed_reminder",
+                partial(deliver_snooze, guild, snooze, now),
+            )
 
     @tasks.loop(time=FIVE_MINUTE_TIMES)
     async def post_member_reminders() -> None:
-        await post_member_reminders_now()
+        await guard.run("post_member_reminders", post_member_reminders_now)
 
     @post_member_reminders.before_loop
     async def _wait_ready_reminders() -> None:
         await bot.wait_until_ready()
         # Catch up on reminders that came due while the bot was down; the
         # 24h staleness rule keeps old ones from being posted on restart.
-        try:
-            await post_member_reminders_now()
-        except Exception:
-            logger.exception("Reminder catch-up failed")
+        await guard.run("post_member_reminders", post_member_reminders_now)
 
     async def post_birthdays_now() -> None:
         guild = bot.get_guild(int(config.guild_id))
@@ -859,15 +861,12 @@ async def run() -> None:
 
     @tasks.loop(time=FIVE_MINUTE_TIMES)
     async def birthday_upkeep() -> None:
-        await post_birthdays_now()
+        await guard.run("birthday_upkeep", post_birthdays_now)
 
     @birthday_upkeep.before_loop
     async def _wait_ready_birthdays() -> None:
         await bot.wait_until_ready()
-        try:
-            await post_birthdays_now()
-        except Exception:
-            logger.exception("Birthday catch-up failed")
+        await guard.run("birthday_upkeep", post_birthdays_now)
 
     async def expire_view_buttons_now() -> None:
         rows = await view_messages.expired()
@@ -916,15 +915,12 @@ async def run() -> None:
 
     @tasks.loop(time=FIVE_MINUTE_TIMES)
     async def expire_view_buttons() -> None:
-        await expire_view_buttons_now()
+        await guard.run("expire_view_buttons", expire_view_buttons_now)
 
     @expire_view_buttons.before_loop
     async def _wait_ready_view_buttons() -> None:
         await bot.wait_until_ready()
-        try:
-            await expire_view_buttons_now()
-        except Exception:
-            logger.exception("Timed view catch-up failed")
+        await guard.run("expire_view_buttons", expire_view_buttons_now)
 
     async def purge_view_messages_now() -> None:
         await expire_view_buttons_now()
@@ -935,15 +931,12 @@ async def run() -> None:
 
     @tasks.loop(time=DAILY_TIMES)
     async def purge_view_messages() -> None:
-        await purge_view_messages_now()
+        await guard.run("purge_view_messages", purge_view_messages_now)
 
     @purge_view_messages.before_loop
     async def _wait_ready_view_purge() -> None:
         await bot.wait_until_ready()
-        try:
-            await purge_view_messages_now()
-        except Exception:
-            logger.exception("Timed view purge catch-up failed")
+        await guard.run("purge_view_messages", purge_view_messages_now)
 
     async def expire_ticket_buttons_now() -> None:
         guild = bot.get_guild(int(config.guild_id))
@@ -955,15 +948,12 @@ async def run() -> None:
 
     @tasks.loop(time=FIVE_MINUTE_TIMES)
     async def expire_ticket_buttons() -> None:
-        await expire_ticket_buttons_now()
+        await guard.run("expire_ticket_buttons", expire_ticket_buttons_now)
 
     @expire_ticket_buttons.before_loop
     async def _wait_ready_tickets() -> None:
         await bot.wait_until_ready()
-        try:
-            await expire_ticket_buttons_now()
-        except Exception:
-            logger.exception("Ticket button expiry catch-up failed")
+        await guard.run("expire_ticket_buttons", expire_ticket_buttons_now)
 
     async def post_weekly_leaderboard_now() -> None:
         now = level_service.utcnow()
@@ -1007,15 +997,12 @@ async def run() -> None:
 
     @tasks.loop(time=HOURLY_TIMES)
     async def post_weekly_leaderboard() -> None:
-        await post_weekly_leaderboard_now()
+        await guard.run("post_weekly_leaderboard", post_weekly_leaderboard_now)
 
     @post_weekly_leaderboard.before_loop
     async def _wait_ready_weekly() -> None:
         await bot.wait_until_ready()
-        try:
-            await post_weekly_leaderboard_now()
-        except Exception:
-            logger.exception("Weekly leaderboard catch-up failed")
+        await guard.run("post_weekly_leaderboard", post_weekly_leaderboard_now)
 
     async def post_biweekly_theme_now(*, resume_only: bool = False) -> None:
         """Reward the previous card, wait, then post the next one.
@@ -1085,15 +1072,15 @@ async def run() -> None:
     async def post_biweekly_theme() -> None:
         # Runs hourly so the post hour can be changed at runtime; a run
         # missed while the bot was down is skipped, not made up.
-        await post_biweekly_theme_now()
+        await guard.run("post_biweekly_theme", post_biweekly_theme_now)
 
     @post_biweekly_theme.before_loop
     async def _wait_ready_theme() -> None:
         await bot.wait_until_ready()
-        try:
-            await post_biweekly_theme_now(resume_only=True)
-        except Exception:
-            logger.exception("Bi-weekly theme resume failed")
+        await guard.run(
+            "post_biweekly_theme",
+            partial(post_biweekly_theme_now, resume_only=True),
+        )
 
     async def tbr_due_now() -> None:
         guild = bot.get_guild(int(config.guild_id))
@@ -1102,18 +1089,17 @@ async def run() -> None:
 
     @tasks.loop(time=HOURLY_TIMES)
     async def tbr_hourly() -> None:
-        await tbr_due_now()
+        await guard.run("tbr_hourly", tbr_due_now)
 
     @tbr_hourly.before_loop
     async def _wait_ready_tbr() -> None:
         await bot.wait_until_ready()
-        try:
-            guild = bot.get_guild(int(config.guild_id))
-            if guild is not None:
-                await tbr_events.catch_up(guild, tbr)
-            await tbr_due_now()
-        except Exception:
-            logger.exception("TBR catch-up failed")
+        guild = bot.get_guild(int(config.guild_id))
+        if guild is not None:
+            await guard.run(
+                "tbr_catch_up", partial(tbr_events.catch_up, guild, tbr)
+            )
+        await guard.run("tbr_hourly", tbr_due_now)
 
     async def add_streak_today_buttons_now() -> None:
         """Catch up streak reminders posted before the today button existed."""
@@ -1233,8 +1219,7 @@ async def run() -> None:
         logger.info("Intro channel: %s", intros.channel_id)
         channel = await resolve_text_channel(bot, intros.channel_id)
         if channel is not None and not _sticky_is_last(channel, intros):
-            await repost_sticky(bot, channel)
-            logger.info("Reposted intro sticky message")
+            await guard.run("intro_sticky", partial(repost_sticky, bot, channel))
 
         await releases.reload()
         logger.info("Release channel: %s", releases.channel_id)

@@ -205,6 +205,7 @@ bot/
                            BotSetting, Reminder, ReminderSnooze, Birthday,
                            BirthdaySetting, BirthdayMessage, BirthdayImage,
                            TbrSetting, TbrMonth, TbrEntry, TbrLegend)
+  jobs.py                  keeps scheduled jobs running on errors and alerts admins
   notifications.py         level-up, streak-closed and theme-failure announcements
   commands/
     booster.py             /booster root group
@@ -301,6 +302,8 @@ bookishhideaway/           archived old Ruby project — out of scope, ignore
   `commands/checks.py` for permissions) and reference it.
 - **Match the existing style.** `from __future__ import annotations`, type hints
   on public functions, small focused helpers.
+- **Scheduled jobs run through `JobGuard`** (`bot/jobs.py`): an error escaping a
+  `tasks.loop` stops it until restart. Guard loop bodies and start-up catch-ups.
 - **Timed views subclass `ExpiringView`** (`commands/views.py`) so their buttons
   are disabled when the bot stops listening to them.
 - **Do not add comments unless they explain non-obvious intent.** Keep comments

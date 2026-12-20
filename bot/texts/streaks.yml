@@ -240,7 +240,13 @@ streaks:
       - "%{mentions}, you still have a chance to log before you streak closes!"
       - "Your streak is about to close %{mentions} <a:aBunnyPanic:1494097440503103508>"
       - "%{mentions}, we’re reaching threat level midnight!"
+    rescue_title: "Streak rescue"
+    rescue_content:
+      - "%{mentions}, your streak broke, but it can still be repaired!"
+      - "All is not lost %{mentions}! There is still time to rescue your streak."
+      - "%{mentions}, a rescue is waiting for you; don't let your streak slip away!"
     footer: "Use /streak log to log your daily progress"
+    rescue_footer: "Use the button below to repair your streak before time runs out"
     unknown_member: "unknown member"
 
   anniversary:

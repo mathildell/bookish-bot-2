@@ -124,10 +124,6 @@ class InvalidTime(ReminderError):
     key = "reminders.errors.invalid_time"
 
 
-class MissingTime(ReminderError):
-    key = "reminders.errors.missing_time"
-
-
 class InvalidMinutes(ReminderError):
     key = "reminders.errors.invalid_minutes"
 

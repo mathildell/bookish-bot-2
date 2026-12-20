@@ -1857,7 +1857,7 @@ async def view(
             rescuable=can_rescue,
             xp_frozen=await _service(interaction).is_xp_frozen(target.id),
         ),
-        view=actions,
+        view=actions or discord.utils.MISSING,
     )
     if actions is not None:
         actions.message = await interaction.original_response()
