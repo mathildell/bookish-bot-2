@@ -113,7 +113,7 @@ _BULLET_RE = re.compile(r"^\s*(?:>\s*)*(?:[-*+•]+|\d+[.)])\s+")
 # What separates the entries of a legend written on one line.
 _ENTRY_SPLIT_RE = re.compile(r"\s*(?:\||;|,|•|·| / )\s*")
 _VARIATION_SELECTOR = "️"
-# A line struck through from start to end means the book was dropped.
+# A line struck through from start to end, unless something else says more.
 _STRIKE = "~~"
 _STRUCK_RE = re.compile(r"~~.+?~~")
 _CHECKMARKS = frozenset("\u2705\u2714\u2713\u2611")
@@ -402,22 +402,20 @@ def _marked_status(line: str, meanings: dict[str, str]) -> str | None:
 def count_books(content: str, key: Key) -> list[Book]:
     """Every book of ``content`` with the status its markers or section give.
 
-    A line struck through from start to end is dropped, and a rated book that
-    nothing else marks has been read.
+    A rated book that nothing else marks has been read, and a line struck
+    through from start to end that has no other clue was dropped.
     """
     books = []
     for item in book_lines(content, key):
-        if _fully_struck(item.line):
-            status = STATUS_PARTIAL
-        else:
-            status = _marked_status(item.line, key.markers)
-            if status is None:
-                status = item.section
-            if status is None:
-                status = _marked_status(item.line, key.guessed)
-            status = status or STATUS_TBR
-            if status == STATUS_TBR and _is_rated(item.line):
-                status = STATUS_READ
+        status = _marked_status(item.line, key.markers)
+        if status is None:
+            status = item.section
+        if status is None:
+            status = _marked_status(item.line, key.guessed)
+        if status in (None, STATUS_TBR) and _is_rated(item.line):
+            status = STATUS_READ
+        if status is None:
+            status = STATUS_PARTIAL if _fully_struck(item.line) else STATUS_TBR
         books.append(Book(item.title, status))
     return books
 

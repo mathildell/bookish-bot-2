@@ -291,20 +291,23 @@ class ReaderTests(unittest.TestCase):
         title = "Beyond the Wand: The Magic & Mayhem of Growing Up a Wizard - Tom Felton"
         self.assertEqual(_statuses(f"> - {title}"), [(title, "tbr")])
 
-    def test_a_line_struck_through_from_end_to_end_is_a_dnf(self) -> None:
+    def test_a_struck_line_with_no_other_clue_is_a_dnf(self) -> None:
+        content = ":a: - Currently Reading\n:b: - Finished\n- ~~Emma~~\n:a: Oz"
+        self.assertEqual(_statuses(content), [("Emma", "partial"), ("Oz", "reading")])
+
+    def test_other_clues_beat_strike_through(self) -> None:
         content = (
             ":a: - Currently Reading\n:b: - Finished\n"
-            ":b: ~~Emma~~\n:a: ~~Dune by Frank~~ \u2b50\n:a: Oz\n"
-            "## Done\n:a: ~~Ulysses~~\n:a: Hobbit"
+            ":b: ~~Emma~~\n:a: ~~Dune~~\n- ~~Ulysses~~ \u2b50\n"
+            "## Done\n~~Hobbit~~"
         )
         self.assertEqual(
             _statuses(content),
             [
-                ("Emma", "partial"),
-                ("Dune by Frank", "partial"),
-                ("Oz", "reading"),
-                ("Ulysses", "partial"),
-                ("Hobbit", "reading"),
+                ("Emma", "read"),
+                ("Dune", "reading"),
+                ("Ulysses", "read"),
+                ("Hobbit", "read"),
             ],
         )
 

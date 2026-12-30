@@ -729,8 +729,8 @@ first symbol it carries that is explained, otherwise of the `tag` it ends with
 `Done`, or a label such as `Want to read:`, or a legend entry like `EMOJI
 Reading` above plain titles), otherwise it is not started. A rated book (stars
 after the title) that nothing else marks has been read. A line struck through
-from start to end (`~~title~~`, every word, emoji aside) is always a partial read; a
-partly struck line is not. The wording the bot knows is the `STATUS_WORDS` table in
+from start to end (`~~title~~`, every word, emoji aside) is a partial read only if
+no emoji, `tag`, heading or rating says otherwise; a partly struck line is not. The wording the bot knows is the `STATUS_WORDS` table in
 `bot/services/tbr_reader.py`. Without a legend, a marker that says its meaning
 by itself is taken at face value: a check mark, or an emoji named with that
 wording (`:read:`, `:done:`, `:dnf:`, `:to_read:`; `:dnf:` is a partial read). A legend always overrides
