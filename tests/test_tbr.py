@@ -455,6 +455,55 @@ class ProgressWordingTests(unittest.TestCase):
         )
 
 
+class SharedLabelTests(unittest.TestCase):
+    def test_two_symbols_can_share_a_label(self) -> None:
+        for line in (
+            "\U0001f4d6 / \U0001f3a7 Currently Reading/Listening",
+            "\U0001f4d6/\U0001f3a7 In Progress",
+            "- <:a:1> / <:b:2> - Listening",
+        ):
+            pairs, lines, _ = tbr_reader.legend_entries(line)
+            self.assertEqual(list(pairs.values()), ["reading", "reading"], line)
+            self.assertEqual(len(lines), 1)
+
+    def test_bracketed_notes_on_legend_lines_are_ignored(self) -> None:
+        content = (
+            ":a:  TBR (books I am in the mood, for)\n:b: Finished [yay]\n"
+            ":b: Dune (41%)"
+        )
+        self.assertEqual(
+            tbr_reader.legend_entries(content)[0], {":a:": "tbr", ":b:": "read"}
+        )
+        self.assertEqual(_statuses(content), [("Dune (41%)", "read")])
+
+    def test_brackets_holding_the_label_or_symbol_still_count(self) -> None:
+        for line in (":a: (Currently Reading)", "Currently Reading (:a:)"):
+            self.assertEqual(
+                tbr_reader.legend_entries(line)[0], {":a:": "reading"}, line
+            )
+
+    def test_clashing_wording_is_not_a_label(self) -> None:
+        for line in ("\u274c / \u2705 TBR/DNF", ":a: / :b: Finished/Listening"):
+            self.assertEqual(tbr_reader.legend_entries(line)[0], {}, line)
+
+    def test_a_one_line_legend_still_splits_on_slashes(self) -> None:
+        for line in (":a: Read / :b: DNF", "Read :a: / :b: DNF"):
+            self.assertEqual(
+                tbr_reader.legend_entries(line)[0],
+                {":a:": "read", ":b:": "partial"},
+                line,
+            )
+
+    def test_progress_made_beats_the_listening_emoji(self) -> None:
+        content = (
+            "\U0001f4d6 / \U0001f3a7 Reading/Listening\n\u2705 Made Progress\n"
+            "\U0001f3a7 Dune \u2705\n\U0001f3a7 Emma"
+        )
+        self.assertEqual(
+            _statuses(content), [("Dune", "partial"), ("Emma", "reading")]
+        )
+
+
 class SectionAndRatingTests(unittest.TestCase):
     def test_a_rated_book_has_been_read(self) -> None:
         content = "\u2b50 Dune\nEmma \u2b50\u2b50\nOz <:star_full:1>\nHobbit"

@@ -720,11 +720,13 @@ counts as read and partly read (nothing is stored or paid). At the daily reset o
 1st every list is counted: a finished book is worth 1
 point, a partly read one (a DNF, or `Made progress`, `Progressed`) 0.5, anything
 else 0 (`In progress` and `Progressing` stay unscored). The bot splits each post into lines and
-reads it through its legend. A line holding one emoji or symbol
-and nothing but status wording (`FINISHED`, `DNF`, `Currently reading`, `To be
+reads it through its legend. A line holding one emoji or symbol (or several
+joined by `/` at its start, as in `A / B Currently Reading/Listening`)
+and nothing but status wording, bracketed remarks aside (`FINISHED`, `DNF`, `Currently reading`, `To be
 read`, `Not started`, `Paused` and the like; also several entries on one line
 separated by `|` or `,`) defines that symbol. A line takes the status of the
-first symbol it carries that is explained, otherwise of the `tag` it ends with
+first explained symbol saying it was read or partly read, then one saying it is
+being read, then one saying it is not started, otherwise of the `tag` it ends with
 (for example `` `IN PROGRESS` ``) or the heading it sits under (for example
 `Done`, or a label such as `Want to read:`, or a legend entry like `EMOJI
 Reading` above plain titles), otherwise it is not started. A rated book (stars

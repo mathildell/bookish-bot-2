@@ -79,6 +79,8 @@ STATUS_WORDS = {
     STATUS_READING: (
         "currently reading",
         "reading",
+        "currently listening",
+        "listening",
         "in progress",
         "current",
         "currently",
@@ -113,6 +115,10 @@ _BULLET_RE = re.compile(r"^\s*(?:>\s*)*(?:[-*+•]+|\d+[.)])\s+")
 # What separates the entries of a legend written on one line.
 _ENTRY_SPLIT_RE = re.compile(r"\s*(?:\||;|,|•|·| / )\s*")
 _VARIATION_SELECTOR = "️"
+_BRACKETED_RE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
+# Symbols sharing one label at the start of a legend line, as in "A / B Reading".
+_SYMBOL = r"(?::\w+:|[^\w\s:/|;,`*~#>-])️?"
+_SHARED_LABEL_RE = re.compile(rf"^(?:[-*+•>]\s+)*{_SYMBOL}(?:\s*/\s*{_SYMBOL})+")
 # A line struck through from start to end, unless something else says more.
 _STRIKE = "~~"
 _STRUCK_RE = re.compile(r"~~.+?~~")
@@ -199,7 +205,7 @@ def _title_of(line: str) -> str:
 
 def status_of(wording: str) -> str | None:
     """The status some wording stands for, or ``None`` if any word is unknown."""
-    rest = " " + re.sub(r"[`*_~|:()\[\]]", " ", wording.casefold()) + " "
+    rest = " " + re.sub(r"[`*_~|:()\[\]/]", " ", wording.casefold()) + " "
     rest = re.sub(r"\s+", " ", rest)
     found = set()
     for phrase, status in _PHRASES:
@@ -212,12 +218,24 @@ def status_of(wording: str) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+def _without_notes(line: str) -> str:
+    """A line minus bracketed remarks; brackets holding a symbol or status stay."""
+    return _BRACKETED_RE.sub(
+        lambda match: match[0]
+        if markers_of(match[0]) or status_of(match[0])
+        else " ",
+        line,
+    )
+
+
 def legend_entries(content: str) -> tuple[dict[str, str], list[str], dict[str, str]]:
     """The symbols a post explains, the lines explaining them, and the status
     of each line holding a single entry.
 
     A legend entry is a line (or one entry of a one-line legend) holding a
-    single symbol and nothing but status wording.
+    single symbol, or several joined by "/" at the start of the line, and
+    nothing but status wording that agrees on one status. Bracketed remarks are
+    ignored.
     """
     pairs: dict[str, str] = {}
     lines: list[str] = []
@@ -227,16 +245,25 @@ def legend_entries(content: str) -> tuple[dict[str, str], list[str], dict[str, s
         if not line or is_heading(line):
             continue
         found = []
-        for entry in _ENTRY_SPLIT_RE.split(line):
+        text = _without_notes(line).strip()
+        shared = _SHARED_LABEL_RE.match(text)
+        if shared:
+            # Keeps " / " from splitting the symbols into separate entries.
+            text = re.sub(r"\s*/\s*", "/", shared[0]) + text[shared.end() :]
+        for entry in _ENTRY_SPLIT_RE.split(text):
             markers = markers_of(entry)
             symbols = [m for m in markers if m != _STRIKE and not m.startswith("`")]
             words = " ".join(
                 [re.sub(r"[*_>-]", " ", _without_markers(entry))]
                 + [m.strip("`") for m in markers if m.startswith("`")]
             ).strip(" -:\u2014=")
-            status = status_of(words) if len(symbols) == 1 and words else None
+            label = _SHARED_LABEL_RE.match(entry)
+            explained = len(symbols) == 1 or (
+                label is not None and symbols == markers_of(label[0])
+            )
+            status = status_of(words) if explained and words else None
             if status is not None:
-                pairs[symbols[0]] = status
+                pairs.update(dict.fromkeys(symbols, status))
                 found.append(status)
         if found:
             if line not in lines:
@@ -390,13 +417,21 @@ def _fully_struck(line: str) -> bool:
 
 
 def _marked_status(line: str, meanings: dict[str, str]) -> str | None:
-    """The status the markers of a line give it, a started or finished one first."""
+    """The status the markers of a line give it.
+
+    A finished or partial one beats "reading" (which may only say the format, as
+    in an audiobook emoji), and any of them beats "not started".
+    """
     found = [
         meanings[_marker_key(marker)]
         for marker in markers_of(line)
         if marker != _STRIKE and _marker_key(marker) in meanings
     ]
-    return next((s for s in found if s != STATUS_TBR), STATUS_TBR if found else None)
+    for wanted in ((STATUS_READ, STATUS_PARTIAL), (STATUS_READING,), (STATUS_TBR,)):
+        for status in found:
+            if status in wanted:
+                return status
+    return None
 
 
 def count_books(content: str, key: Key) -> list[Book]:
