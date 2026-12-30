@@ -22,6 +22,7 @@ from .tbr import (
     PARTICIPATION_XP,
     REMINDER_LEAD,
     STATE_DONE,
+    STATUS_PARTIAL,
     STATE_OPEN,
     STATE_REVIEW,
     Standing,
@@ -559,16 +560,24 @@ async def sync_participant_role(guild: discord.Guild, service: TbrService) -> No
         return
     wanted = await service.participant_ids()
     reason = t("tbr.role.audit_reason")
-    try:
-        for member in list(role.members):
-            if member.id not in wanted:
-                await member.remove_roles(role, reason=reason)
-        for user_id in wanted:
-            member = guild.get_member(user_id)
-            if member is not None and role not in member.roles:
-                await member.add_roles(role, reason=reason)
-    except discord.HTTPException:
-        logger.warning("Could not update the TBR participant role", exc_info=True)
+    changes = [
+        (member, member.remove_roles)
+        for member in list(role.members)
+        if member.id not in wanted
+    ]
+    for user_id in wanted:
+        member = guild.get_member(user_id)
+        if member is not None and role not in member.roles:
+            changes.append((member, member.add_roles))
+    for member, change in changes:
+        try:
+            await change(role, reason=reason)
+        except discord.HTTPException:
+            logger.warning(
+                "Could not update the TBR participant role of %s",
+                member.id,
+                exc_info=True,
+            )
 
 
 async def refresh_roster(
@@ -737,51 +746,25 @@ async def _legend_hints(
     reader: TbrReader,
     user_id: int,
 ) -> tuple[dict, ...]:
-    """The member's saved legend, reading the first post only when needed."""
+    """The legend of the member's first post, or the saved one if it has none."""
     saved = await service.legend(user_id)
-    if saved is not None and not saved.stale and saved.thread_id == thread.id:
-        return tuple(saved.pairs)
-    previous = tuple(saved.pairs) if saved is not None else ()
+    # Legends saved by an earlier version call a partial read "dnf".
+    previous = tuple(
+        {**pair, "status": STATUS_PARTIAL} if pair["status"] == "dnf" else pair
+        for pair in (saved.pairs if saved is not None else ())
+    )
     try:
         first = await thread.fetch_message(thread.id)
-        legend = reader.read_legend(first.content)
     except discord.NotFound:
-        await service.keep_legend(user_id)
         return previous
     except discord.HTTPException:
         logger.warning("Could not open TBR first post %s", thread.id, exc_info=True)
         return previous
-    await service.save_legend(
-        user_id,
-        thread_id=thread.id,
-        pairs=legend.pairs,
-        lines=legend.lines,
-        content=first.content,
-    )
-    return tuple(legend.pairs) or previous
-
-
-async def note_first_post(service: TbrService, thread_id: int, content: str) -> None:
-    async with service.lock:
-        await service.note_first_post(thread_id, content)
-
-
-async def check_first_posts(guild: discord.Guild, service: TbrService) -> None:
-    """Notice first posts edited while the bot was offline."""
-    for row in await service.legends():
-        try:
-            thread = await fetch_thread(guild, row.thread_id)
-            if thread is None:
-                continue
-            first = await thread.fetch_message(row.thread_id)
-        except discord.NotFound:
-            continue
-        except discord.HTTPException:
-            logger.warning(
-                "Could not check TBR first post %s", row.thread_id, exc_info=True
-            )
-            continue
-        await note_first_post(service, row.thread_id, first.content)
+    pairs = reader.read_legend(first.content)
+    if not pairs:
+        return previous
+    await service.save_legend(user_id, thread_id=thread.id, pairs=pairs)
+    return tuple(pairs)
 
 
 async def _read_entry(
@@ -828,10 +811,7 @@ async def preview(
     month: str,
     user_id: int | None = None,
 ) -> list[Reading]:
-    """Read every list of a month (or one member's) without storing results, paying or posting.
-
-    Legends read on the way are saved, so the tally need not repeat them.
-    """
+    """Read every list of a month (or one member's) without storing results, paying or posting."""
     entries = [
         entry
         for entry in await service.entries(month)
@@ -1290,9 +1270,8 @@ async def _member_threads(
 async def catch_up(
     guild: discord.Guild, service: TbrService, *, now: datetime | None = None
 ) -> None:
-    """Track lists and notice legend edits made while the bot was offline."""
+    """Track lists posted while the bot was offline."""
     now = now or utcnow()
-    await check_first_posts(guild, service)
     months = months_in_play(now)
     for thread in await _member_threads(guild, service):
         for month in months:

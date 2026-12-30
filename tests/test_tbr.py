@@ -59,13 +59,13 @@ class HeadingTests(unittest.TestCase):
 
 class WindowTests(unittest.TestCase):
     # The reset is 06:00 UTC.
-    def test_opens_three_days_before_the_first(self) -> None:
+    def test_opens_seven_days_before_the_first(self) -> None:
         content = "## March TBR"
         self.assertIsNone(
-            tbr_service.list_month(content, datetime(2027, 2, 26, 5, 59), 7)
+            tbr_service.list_month(content, datetime(2027, 2, 22, 5, 59), 7)
         )
         self.assertEqual(
-            tbr_service.list_month(content, datetime(2027, 2, 26, 6), 7), "2027-03"
+            tbr_service.list_month(content, datetime(2027, 2, 22, 6), 7), "2027-03"
         )
 
     def test_closes_after_the_join_days(self) -> None:
@@ -1143,73 +1143,53 @@ class LegendTests(unittest.TestCase):
     def test_keeps_the_symbols_the_post_explains_and_their_lines(self) -> None:
         legend = _reader()[0].read_legend(self.LEGEND_POST)
         self.assertEqual(
-            [(p["symbol"], p["status"]) for p in legend.pairs],
+            [(p["symbol"], p["status"]) for p in legend],
             [(":tbr:", "tbr"), (":done:", "read"), (":dnf:", "partial")],
-        )
-        self.assertEqual(
-            legend.lines, [":tbr:  To be Read", ":done:  Finished", ":dnf:  DNF"]
         )
 
     def test_one_status_is_not_a_legend(self) -> None:
         self.assertEqual(
             _reader()[0].read_legend("<:a:1> DNF\n<:b:2> Audiobook"),
-            tbr_reader.Legend([], []),
+            [],
         )
 
     def test_a_title_is_not_a_legend(self) -> None:
         self.assertEqual(
             _reader()[0].read_legend("* ~ December Reading ~ *"),
-            tbr_reader.Legend([], []),
+            [],
         )
 
     def test_a_post_without_a_legend_has_none(self) -> None:
         self.assertEqual(
-            _reader()[0].read_legend("Just words"), tbr_reader.Legend([], [])
+            _reader()[0].read_legend("Just words"), []
         )
 
-    def test_only_changed_legend_lines_call_for_a_new_reading(self) -> None:
-        lines = ["Key: V = read", "X = dnf"]
-        self.assertTrue(tbr_service.legend_intact(lines, self.post + " V"))
-        self.assertFalse(
-            tbr_service.legend_intact(lines, self.post.replace("dnf", "read"))
-        )
-        self.assertFalse(tbr_service.legend_intact([], self.post))
-
-    def test_legend_lines_are_matched_against_shortened_emoji(self) -> None:
-        self.assertTrue(
-            tbr_service.legend_intact([":ok: = read"], "<:ok:12> = read")
-        )
-
-    def _hints(self, saved):
-        pairs = [{"symbol": "V", "status": "read"}]
+    def _hints(self, saved, content):
         service = SimpleNamespace(
-            legend=AsyncMock(return_value=saved),
-            save_legend=AsyncMock(),
-            keep_legend=AsyncMock(),
-        )
-        reader = SimpleNamespace(
-            read_legend=Mock(return_value=tbr_reader.Legend(pairs, []))
+            legend=AsyncMock(return_value=saved), save_legend=AsyncMock()
         )
         thread = SimpleNamespace(
             id=7,
-            fetch_message=AsyncMock(return_value=SimpleNamespace(content=self.post)),
+            fetch_message=AsyncMock(return_value=SimpleNamespace(content=content)),
         )
-        hints = asyncio.run(tbr_events._legend_hints(thread, service, reader, 1))
-        return hints, thread, service
+        hints = asyncio.run(
+            tbr_events._legend_hints(thread, service, _reader()[0], 1)
+        )
+        return hints, service
 
-    def test_a_fresh_legend_needs_neither_discord_nor_the_model(self) -> None:
-        saved = SimpleNamespace(stale=False, thread_id=7, pairs=[{"symbol": "o"}])
-        hints, thread, service = self._hints(saved)
-        self.assertEqual(hints, ({"symbol": "o"},))
-        thread.fetch_message.assert_not_awaited()
+    def test_the_first_post_is_read_again_despite_a_saved_legend(self) -> None:
+        saved = SimpleNamespace(pairs=[{"symbol": ":a:", "status": "read"}])
+        hints, service = self._hints(saved, self.LEGEND_POST)
+        self.assertEqual(
+            [pair["symbol"] for pair in hints], [":tbr:", ":done:", ":dnf:"]
+        )
+        service.save_legend.assert_awaited_once()
+
+    def test_the_saved_legend_covers_a_post_that_lost_it(self) -> None:
+        saved = SimpleNamespace(pairs=[{"symbol": ":a:", "status": "dnf"}])
+        hints, service = self._hints(saved, "Just words")
+        self.assertEqual(hints, ({"symbol": ":a:", "status": "partial"},))
         service.save_legend.assert_not_awaited()
-
-    def test_a_missing_or_stale_legend_is_read_and_saved(self) -> None:
-        for saved in (None, SimpleNamespace(stale=True, thread_id=7, pairs=[])):
-            hints, thread, service = self._hints(saved)
-            self.assertEqual(hints[0]["symbol"], "V")
-            thread.fetch_message.assert_awaited_once_with(7)
-            service.save_legend.assert_awaited_once()
 
 
 class ParticipantRoleTests(unittest.TestCase):
@@ -1228,6 +1208,54 @@ class ParticipantRoleTests(unittest.TestCase):
         asyncio.run(tbr_events.sync_participant_role(guild, service))
         keeper.add_roles.assert_awaited_once()
         leaver.remove_roles.assert_awaited_once()
+
+    def test_the_role_follows_joining_and_dropping_out(self):
+        role = SimpleNamespace(id=9, members=[])
+        member = SimpleNamespace(id=1, roles=[])
+
+        async def add(*roles, reason=None):
+            member.roles.append(role)
+            role.members.append(member)
+
+        async def remove(*roles, reason=None):
+            member.roles.remove(role)
+            role.members.remove(member)
+
+        member.add_roles, member.remove_roles = add, remove
+        guild = SimpleNamespace(
+            get_role=lambda _: role, get_member=lambda _: member
+        )
+        participants: set[int] = set()
+        service = SimpleNamespace(
+            participant_role_id=9,
+            participant_ids=AsyncMock(side_effect=lambda: set(participants)),
+        )
+
+        def sync():
+            asyncio.run(tbr_events.sync_participant_role(guild, service))
+            return role in member.roles
+
+        self.assertFalse(sync())
+        participants.add(1)
+        self.assertTrue(sync())
+        participants.clear()
+        self.assertFalse(sync())
+
+    def test_one_refused_member_does_not_block_the_rest(self):
+        refused = discord.Forbidden(SimpleNamespace(status=403, reason=""), "no")
+        first = SimpleNamespace(id=1, remove_roles=AsyncMock(side_effect=refused))
+        second = SimpleNamespace(id=2, remove_roles=AsyncMock())
+        role = SimpleNamespace(id=9, members=[first, second])
+        service = SimpleNamespace(
+            participant_role_id=9, participant_ids=AsyncMock(return_value=set())
+        )
+        with self.assertLogs("bh2", "WARNING"):
+            asyncio.run(
+                tbr_events.sync_participant_role(
+                    SimpleNamespace(get_role=lambda _: role), service
+                )
+            )
+        second.remove_roles.assert_awaited_once()
 
     def test_does_nothing_without_a_role(self):
         service = SimpleNamespace(participant_role_id=None)

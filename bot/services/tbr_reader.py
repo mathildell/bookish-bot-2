@@ -130,14 +130,6 @@ class TbrReadError(Exception):
         self.key = key
 
 
-@dataclass(frozen=True)
-class Legend:
-    """What a post's legend says, and the lines of the post saying it."""
-
-    pairs: list[dict]
-    lines: list[str]
-
-
 @dataclass
 class Key:
     """What the markers and headings of a list mean."""
@@ -556,18 +548,15 @@ class TbrReader:
             key.guessed.update(await self._decode(content, uses))
         return count_books(content, key)
 
-    def read_legend(self, content: str) -> Legend:
-        """The legend of a member's first post, if it has one."""
-        pairs, lines, _ = legend_entries(content)
+    def read_legend(self, content: str) -> list[dict]:
+        """The legend of a member's first post; empty if it has none."""
+        pairs, _, _ = legend_entries(content)
         if len(set(pairs.values())) < LEGEND_MIN_STATUSES:
-            return Legend([], [])
-        return Legend(
-            [
-                {"symbol": symbol[:LEGEND_SYMBOL_LENGTH], "status": status}
-                for symbol, status in list(pairs.items())[:LEGEND_MAX_PAIRS]
-            ],
-            lines,
-        )
+            return []
+        return [
+            {"symbol": symbol[:LEGEND_SYMBOL_LENGTH], "status": status}
+            for symbol, status in list(pairs.items())[:LEGEND_MAX_PAIRS]
+        ]
 
     async def _decode(self, content: str, uses: dict[str, _Use]) -> dict[str, str]:
         if not self._settings.chat_enabled:

@@ -1148,10 +1148,9 @@ class TbrLegend(Base):
     thread_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
     # ``[{"symbol": ..., "status": ...}]``; kept when the post loses its legend.
     pairs: Mapped[list] = mapped_column(JSON, nullable=False)
-    # The lines of the post the legend was read from; empty if it had none.
-    lines: Mapped[list] = mapped_column(JSON, nullable=False)
-    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    # The post changed in a way that calls for reading it again.
+    # Obsolete, see AGENTS.md; the defaults only satisfy the existing columns.
+    lines: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     stale: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="0"
     )

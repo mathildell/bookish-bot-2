@@ -692,7 +692,7 @@ message chosen with `/tbr welcome set` (its text and embeds, read fresh each
 time so edits apply), or a built-in text while none is set (`message: none` goes
 back to it). A list counts when the thread owner posts it with the month, in
 full or abbreviated, in a heading (a line starting with `#`, `##` or `###` and a
-space, for example `## March`; no other wording is required) between 3 days
+space, for example `## March`; no other wording is required) between 7 days
 before the 1st and the configured number of days after it (default 7). Only the
 first list of a month counts; the bot pins it in the thread (unpinning it if
 tracking moves or stops, and once its month is tallied) and reacts to it (`/tbr
@@ -749,23 +749,24 @@ lines and headings): a plain line among lines that start with an emoji, symbol
 or bullet is a caption or remark (for example `December TBR`, or an italic
 note), and so is a lone plain paragraph standing apart from the lists. A list
 written entirely in plain lines keeps every line. A book that lacks the emoji
-its neighbours start with is therefore skipped, so review the counts. The legend in the first post of a member's thread is read
-once and saved, and applies to the list wherever the list does not explain a
-symbol itself; the list's own legend wins. It only counts if it gives at least
-two different statuses. It is read again at the next tally only if an edit
-changes the legend's lines (or edits a post that had none); a saved legend
-survives its post losing it, and is forgotten when the member leaves. Every participant earns 1000 XP for taking part, plus the maximum
-completion XP (`/tbr xp set`, default 500) times their share of points. Nothing
-is paid at that point: a review listing every list's counts and the XP it would
-earn is posted in the bot updates channel. Admins can correct a member's counts
-(Adjust) or have a list read again (Re-read); a list that could not be read
-(model down or chatbot off while it has markers to decode) needs one of the two. Publish then pays the XP. A
-leaderboard of everyone, laid out like the XP leaderboard with the level
-progress earned, is posted in the masterpost. Members whose XP is frozen receive
-nothing; their XP is shown struck out with an ice cube. Members who leave, or
-whose thread is deleted, are dropped from unfinished months. While a month is
-under review, deleting a list or changing its heading no longer stops its
-tracking.
+its neighbours start with is therefore skipped, so review the counts. The
+legend in the first post of a member's thread is read every time their list is
+counted, and applies wherever the list does not explain a symbol itself; the
+list's own legend wins. It only counts if it gives at least two different
+statuses. The last legend read is saved and used if the post is deleted or no
+longer has one, and is forgotten when the member leaves. Every participant
+earns 1000 XP for taking part, plus the maximum completion XP (`/tbr xp set`,
+default 500) times their share of points. Nothing is paid at that point: a
+review listing every list's counts and the XP it would earn is posted in the
+bot updates channel. Admins can correct a member's counts (Adjust) or have a
+list read again (Re-read); a list that could not be read (model down or chatbot
+off while it has markers to decode) needs one of the two. Publish then pays the
+XP. A leaderboard of everyone, laid out like the XP leaderboard with the level
+progress earned, is posted in the masterpost. Members whose XP is frozen
+receive nothing; their XP is shown struck out with an ice cube. Members who
+leave, or whose thread is deleted, are dropped from unfinished months. While a
+month is under review, deleting a list or changing its heading no longer stops
+its tracking.
 
 ```
 /tbr channel set forum:

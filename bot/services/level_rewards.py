@@ -229,9 +229,9 @@ async def sync_member_roles(
             and (role := guild.get_role(role_id)) is not None
         ]
         if remove_roles:
-            await member.remove_roles(*remove_roles, atomic=False, reason=reason)
+            await member.remove_roles(*remove_roles, reason=reason)
         if add_role is not None and add_role.id not in held:
-            await member.add_roles(add_role, atomic=False, reason=reason)
+            await member.add_roles(add_role, reason=reason)
     except discord.HTTPException:
         logger.warning("Could not sync level roles for %s", member.id, exc_info=True)
         return False

@@ -7,7 +7,7 @@ tbr:
   welcome: |-
     **Welcome to your TBR thread!**
     To join a month, post your list here with the month in a heading, for example `## March` or `## My Mar picks`.
-    You can post it from 3 days before the 1st up to %{days} day(s) after it. I'll react with %{emoji} on the list I'm tracking; only your first one of the month counts.
+    You can post it from 7 days before the 1st up to %{days} day(s) after it. I'll react with %{emoji} on the list I'm tracking; only your first one of the month counts.
     Mark your books however you like and keep editing that message. At the end of the month I'll read it and award XP: a finished book is worth 1 point, a partly read one (a DNF, or progress made) half a point.
   long_list: "What a daring TBR! Unfortunately, I can't quite keep pace with you: this list is so long that some of its books might get dropped from the tally. Keeping it under %{limit} characters should help me count them all."
   dismiss:
@@ -159,7 +159,7 @@ tbr:
     body: |-
       **Forum:** %{forum}
       **Masterpost:** %{masterpost}
-      **Join window:** 3 days before the 1st to %{days} day(s) after it
+      **Join window:** 7 days before the 1st to %{days} day(s) after it
       **Long list warning:** %{limit} characters
       **Maximum XP:** %{xp} (plus %{participation} for taking part)
       **Tracking emoji:** %{tracking}

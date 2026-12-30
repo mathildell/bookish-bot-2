@@ -1,7 +1,7 @@
 """Guild member resolution shared by commands and services.
 
-The bot runs without the privileged Members intent, so members that have not
-been seen recently are not in the cache and must be fetched individually.
+The Members intent keeps the cache filled; a member missing from it is fetched
+to confirm whether they have left.
 """
 
 from __future__ import annotations

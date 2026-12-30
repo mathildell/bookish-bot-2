@@ -352,6 +352,7 @@ async def run() -> None:
 
     intents = discord.Intents.default()
     intents.message_content = True
+    intents.members = True
 
     bot = BookishBot(command_prefix="", intents=intents)
     bot.booster_reacts = reactor
@@ -519,9 +520,6 @@ async def run() -> None:
         content = payload.data.get("content")
         if payload.guild_id != int(config.guild_id) or content is None:
             return
-        # A thread's first post shares its id.
-        if payload.message_id == payload.channel_id:
-            await tbr_events.note_first_post(tbr, payload.channel_id, content)
         guild = bot.get_guild(payload.guild_id)
         if guild is not None and await tbr.entries_for_message(payload.message_id):
             await tbr_events.handle_edited_message(

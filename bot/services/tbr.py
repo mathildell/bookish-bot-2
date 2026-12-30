@@ -7,7 +7,6 @@ reset (:mod:`.reset`).
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -23,7 +22,7 @@ from . import level as level_service
 from .reset import clock
 
 # Days before the 1st that the window for the month's lists opens.
-WINDOW_LEAD_DAYS = 3
+WINDOW_LEAD_DAYS = 7
 DEFAULT_JOIN_DAYS = 7
 MIN_JOIN_DAYS = 1
 MAX_JOIN_DAYS = 27
@@ -236,21 +235,6 @@ def parse_month(raw: str | None, today: date) -> str | None:
 def shorten_emojis(text: str) -> str:
     """Custom emoji codes as ``:name:``; their long ids confuse small models."""
     return _EMOJI_CODE_RE.sub(r":\1:", text or "")
-
-
-def content_hash(content: str) -> str:
-    return hashlib.sha256((content or "").encode()).hexdigest()
-
-
-def legend_intact(lines: Sequence[str], content: str) -> bool:
-    """Whether every line a legend was read from is still in the post.
-
-    A post without known legend lines never counts as intact, so any change
-    to it gets read again.
-    """
-    # Lines were quoted from the post as the model saw it.
-    seen = shorten_emojis(content)
-    return bool(lines) and all(line in seen for line in lines)
 
 
 class TbrService:
@@ -486,55 +470,16 @@ class TbrService:
         async with session_scope() as session:
             return await session.get(TbrLegend, user_id)
 
-    async def legends(self) -> list[TbrLegend]:
-        async with session_scope() as session:
-            rows = await session.execute(select(TbrLegend))
-            return list(rows.scalars())
-
     async def save_legend(
-        self,
-        user_id: int,
-        *,
-        thread_id: int,
-        pairs: list[dict],
-        lines: list[str],
-        content: str,
+        self, user_id: int, *, thread_id: int, pairs: list[dict]
     ) -> None:
-        """Store what the first post says, keeping old pairs if it says nothing."""
         async with session_scope() as session:
             row = await session.get(TbrLegend, user_id)
             if row is None:
-                row = TbrLegend(user_id=user_id, pairs=[])
+                row = TbrLegend(user_id=user_id)
                 session.add(row)
             row.thread_id = thread_id
-            row.pairs = pairs or row.pairs
-            row.lines = lines
-            row.content_hash = content_hash(content)
-            row.stale = False
-            await session.commit()
-
-    async def keep_legend(self, user_id: int) -> None:
-        """Settle a stale legend whose post can no longer be read."""
-        async with session_scope() as session:
-            row = await session.get(TbrLegend, user_id)
-            if row is not None:
-                row.lines = []
-                row.stale = False
-                await session.commit()
-
-    async def note_first_post(self, thread_id: int, content: str) -> None:
-        """Record an edit of a first post, marking its legend stale if needed."""
-        digest = content_hash(content)
-        async with session_scope() as session:
-            rows = await session.execute(
-                select(TbrLegend).where(TbrLegend.thread_id == thread_id)
-            )
-            for row in rows.scalars():
-                if row.content_hash == digest:
-                    continue
-                row.content_hash = digest
-                if not legend_intact(row.lines, content):
-                    row.stale = True
+            row.pairs = pairs
             await session.commit()
 
     async def delete_legend(self, user_id: int) -> None:
